@@ -377,10 +377,13 @@ func processLine(cards []CardData, line string, names *cardNames) ([]CardData, e
 			log.Printf("1x %s", card.Name)
 		}
 	} else {
-		// Check if the card was already inserted, if so increase count, else just add it
+		// Check if the card was already inserted, if so increase count, else
+		// just add it; a different finish, or a token of the same name, is
+		// a different printing
 		idx := -1
 		for i := range cards {
-			if cards[i].Name == card.Name && cards[i].Foil == card.Foil && cards[i].Etched == card.Etched {
+			if cards[i].Name == card.Name && cards[i].Foil == card.Foil && cards[i].Etched == card.Etched &&
+				cards[i].Token == card.Token {
 				idx = i
 				break
 			}
