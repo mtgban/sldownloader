@@ -904,6 +904,9 @@ func TestGalleryFoldMode(t *testing.T) {
 		{"Gallery (10)", 5, true},
 		{"Gallery (10)", 10, false},
 		{"Gallery", 5, false},
+		// One image per card plus product shots, never a fold
+		{"Gallery (11)", 5, false},
+		{"Gallery (3)", 1, false},
 	}
 
 	for _, tt := range tests {

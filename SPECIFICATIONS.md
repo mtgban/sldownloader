@@ -378,10 +378,14 @@ edition match was found, §5.3).
 1. **Fold-mode detection** (`galleryFoldMode`): read
    `h2[class="pdp_title"]`'s text (`galleryTitleSelector`). If it contains
    `" ("`, parse the last whitespace-separated token, strip a leading `(` and trailing `)`, parse
-   it as an integer (`expectedNumber`). If `expectedNumber / 2 == len(cards)`,
-   set `foldMode = true` — this handles product galleries that show two
-   images per card (front and back) rather than one, so the physical image
-   index needs to be halved to reach the corresponding logical card index.
+   it as an integer (`expectedNumber`). If `expectedNumber == 2 * len(cards)`
+   exactly, set `foldMode = true` — this handles product galleries that
+   show two images per card (front and back) rather than one, so the
+   physical image index needs to be halved to reach the corresponding
+   logical card index. A gallery counting `2 * len(cards) + 1` is not a
+   fold: an image beyond one per card is a product shot. Of 283 recent
+   galleries, 30 have more images than cards without folding, while each
+   of the 4 that fold counts exactly twice its cards.
 2. Iterate every `figure a` element (`galleryImageSelector`, index
    `i`, stops entirely — not just skips — if `i >= len(cards)` after
    fold-mode halving, logging `"Found more images than loaded cards..."`):
