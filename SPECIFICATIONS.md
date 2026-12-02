@@ -69,7 +69,11 @@ API client has explicit rate limiting applied by this tool.
 Every fetch outside the Scryfall API goes through `httpGet`, which uses one
 shared `retryablehttp` client (`httpClient`, built by `newRetryClient`)
 for the whole run:
-- it sends `User-Agent: sldownloader/1.0 (+https://github.com/mtgban/sldownloader)`;
+- it sends the Chrome browser User-Agent (`userAgent`):
+  `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36`.
+  This is uniform across product pages, images, the catalog and scryfall.com
+  pages to avoid host-specific overrides. The separate Scryfall API client
+  retains its application User-Agent (§9.2);
 - each attempt times out after 60s (`requestTimeout`), and
   `retryablehttp` retries up to four times;
 - its backoff (`cappedBackoff`) never waits longer than `RetryWaitMax`

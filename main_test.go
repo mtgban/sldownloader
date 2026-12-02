@@ -1085,7 +1085,7 @@ func TestHTTPGet(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if ua := userAgent.Load(); ua != "sldownloader/1.0 (+https://github.com/mtgban/sldownloader)" {
+	if ua := userAgent.Load(); ua != "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" {
 		t.Errorf("User-Agent = %q", ua)
 	}
 

@@ -39,8 +39,9 @@ func cappedBackoff(minWait, maxWait time.Duration, attempt int, resp *http.Respo
 	return min(retryablehttp.DefaultBackoff(minWait, maxWait, attempt, resp), maxWait)
 }
 
-// Sent with every request outside the Scryfall API, which has its own
-const userAgent = "sldownloader/1.0 (+https://github.com/mtgban/sldownloader)"
+// Use one browser User-Agent for every httpGet request, avoiding host-specific
+// overrides. Scalefast requires it; the Scryfall API identifies the app separately.
+const userAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
 // The longest any single attempt waits for its response; retries follow
 const requestTimeout = 60 * time.Second
