@@ -360,12 +360,13 @@ whether OCR ran), if any card is still missing a `Number` after §5.3–§5.5:
 
 1. Among cards that **do** have a number, find the one whose number
    **string is longest** (by character count, not by numeric value — see
-   the note below) and record its numeric value (`cn`, computed by
-   trimming leading zeros and parsing as an int) and its position `pos` in
-   the (already-sorted, §5.4) `cards` slice.
+   the note below) and record its numeric value (`cn`, the value of its
+   leading digits, `collectorNumberValue`, so that a double-faced card's
+   `2912a` anchors as 2912) and its position `pos` in the (already-sorted,
+   §5.4) `cards` slice.
 2. If no card has any number at all, log `"...worth a shot"` and stop —
    there is nothing to anchor a guess to.
-3. If the anchor's numeric value `cn <= 0` (e.g. it failed to parse),
+3. If the anchor's numeric value `cn <= 0` (it has no leading digits),
    stop silently.
 4. Otherwise, for every still-unnumbered card at index `j`: guess
    `num = cn + (j - pos)` — i.e., assume collector numbers are laid out as

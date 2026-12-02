@@ -969,7 +969,9 @@ func backfillNumbers(ctx context.Context, search searchFunc, cards []CardData, r
 		log.Println("...worth a shot")
 		return nil
 	}
-	cn, _ := strconv.Atoi(strings.TrimLeft(num, "0"))
+	// Only the digits count, so that a double-faced card's "2912a" anchors
+	// the guesses as 2912
+	cn := collectorNumberValue(num)
 	if cn <= 0 {
 		return nil
 	}
