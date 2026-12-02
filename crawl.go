@@ -223,7 +223,7 @@ pages:
 const (
 	productURL     = "https://secretlair.wizards.com/us/product/"
 	maxItemsInResp = 50
-	scalefastURL   = "https://storesearch.eu.scalefast.com/StoreSearch?userID=10751401&locale=en_US&currency=USD&crit=ALL&sort=release_date&count=50&env=prod&offset="
+	scalefastURL   = "https://storesearch.eu.scalefast.com/StoreSearch?userID=10751401&locale=en_US&currency=USD&crit=ALL&sort=release_date&env=prod"
 )
 
 type ScalefastResponse struct {
@@ -287,8 +287,14 @@ func (p ScalefastProduct) title() string {
 	return p.ProductID
 }
 
+// The catalog page from offset on, sized by maxItemsInResp so that the
+// crawl's offsets always line up with the pages it gets
+func catalogPageURL(offset int) string {
+	return fmt.Sprintf("%s&count=%d&offset=%d", scalefastURL, maxItemsInResp, offset)
+}
+
 func getProducts(ctx context.Context, offset int) (*ScalefastResponse, error) {
-	resp, err := httpGet(ctx, scalefastURL+fmt.Sprint(offset))
+	resp, err := httpGet(ctx, catalogPageURL(offset))
 	if err != nil {
 		return nil, err
 	}
