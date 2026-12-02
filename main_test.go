@@ -1419,6 +1419,18 @@ func TestScalefastProductIsDungeonsAndDragons(t *testing.T) {
 	}
 }
 
+func TestCatalogPageURL(t *testing.T) {
+	got := catalogPageURL(2 * maxItemsInResp)
+	u, err := url.Parse(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := u.Query()
+	if q.Get("count") != fmt.Sprint(maxItemsInResp) || q.Get("offset") != fmt.Sprint(2*maxItemsInResp) || q.Get("sort") != "release_date" {
+		t.Errorf("catalogPageURL() = %s, want count=%d, offset=%d, sort=release_date", got, maxItemsInResp, 2*maxItemsInResp)
+	}
+}
+
 func TestCrawlEndsWithoutTotal(t *testing.T) {
 	// With no total to go by, the first empty page ends the crawl
 	catalog := &fakeCatalog{pages: [][]string{{"2 Warp Core Foil Bundle"}}}
