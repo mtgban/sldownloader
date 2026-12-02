@@ -1037,6 +1037,10 @@ func formatCards(cardSet *CardSet, link, releaseDate string) string {
 	return b.String()
 }
 
+// A crawl never overwrites a decklist: one of the same name is either the
+// same product listed again or a different one that needs a look
+var errDecklistExists = errors.New("a decklist with that name is already there")
+
 func dumpCards(cardSet *CardSet, link, releaseDate, filename string) error {
 	text := formatCards(cardSet, link, releaseDate)
 	if filename == "" {
@@ -1045,7 +1049,10 @@ func dumpCards(cardSet *CardSet, link, releaseDate, filename string) error {
 	}
 
 	filename += ".txt"
-	file, err := os.Create(filename)
+	file, err := os.OpenFile(filename, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
+	if errors.Is(err, os.ErrExist) {
+		return fmt.Errorf("%s: %w", filename, errDecklistExists)
+	}
 	if err != nil {
 		return err
 	}
@@ -1198,17 +1205,26 @@ type crawlReport struct {
 	nextPage int
 	// One line per product, or catalog page, that failed
 	failures []string
-	// The page of the first failure, when there is one
-	firstFailedPage int
+	// The page of the first failure that a later crawl may get past, when
+	// retry is set
+	retryPage int
+	retry     bool
 }
 
-// Record a failure on page, logging it too
+// Record a failure on page, logging it too; the next crawl starts from the
+// first such page to try again
 func (r *crawlReport) fail(page int, failure string) {
+	r.failForGood(page, failure)
+	if !r.retry {
+		r.retryPage, r.retry = page, true
+	}
+}
+
+// Record a failure that would only repeat on another try, such as a
+// decklist name already taken, so it never holds the next crawl back
+func (r *crawlReport) failForGood(page int, failure string) {
 	failure = strings.ReplaceAll(failure, "\n", " ")
 	log.Println("page", page, "-", failure)
-	if len(r.failures) == 0 {
-		r.firstFailedPage = page
-	}
 	r.failures = append(r.failures, failure)
 }
 
@@ -1222,15 +1238,15 @@ func (r *crawlReport) failed() bool {
 }
 
 // Where the next crawl should start: the last page with products, where new
-// products land, or the first page where something failed, so it is
-// retried; where this crawl started when no page had products (lastPage -1)
+// products land, or the first page where something failed that a retry may
+// get past; where this crawl started when no page had products (lastPage -1)
 func (r *crawlReport) resumePage(startPage, lastPage int) int {
 	page := startPage
 	if lastPage >= 0 {
 		page = lastPage
 	}
-	if len(r.failures) > 0 && r.firstFailedPage < page {
-		page = r.firstFailedPage
+	if r.retry && r.retryPage < page {
+		page = r.retryPage
 	}
 	return page
 }
@@ -1313,7 +1329,12 @@ pages:
 				err = dumpCards(cardSet, link, releaseDate, cardSet.Filename)
 			}
 			if err != nil {
-				report.fail(page, fmt.Sprintf("%s (%s), page %d: %v", product.title(), link, page, err))
+				failure := fmt.Sprintf("%s (%s), page %d: %v", product.title(), link, page, err)
+				if errors.Is(err, errDecklistExists) {
+					report.failForGood(page, failure)
+				} else {
+					report.fail(page, failure)
+				}
 				continue
 			}
 			report.written++
