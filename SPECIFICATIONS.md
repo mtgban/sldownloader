@@ -136,17 +136,23 @@ output file (§6.1).
 
 A product is skipped (never scraped) if **any** of its `Descriptions`
 entries — across all languages present in the API response, not just
-English — has a `Title` containing any of the following substrings
-(case-sensitive, exact strings as they appear in `main.go`):
+English — has a `Title` that matches any of the following (case-sensitive,
+exact strings as they appear in `main.go`):
+
+- one of these **words**, on word boundaries only (`skipWordRegexp`), so
+  that eg `SP` never matches inside "SPONGEBOB" or `JP` inside "JPEG":
+  `Bundle`, `BUNDLE`, `Japanese`, `JP`, `SP`;
+- `Secret Lair` anywhere together with the **word** `Deck`
+  (`skipDeckRegexp`): Commander Decks and the Dandân Deck, but neither
+  "Star Trek: Lower Decks" nor a longer word such as "Deckbuilders";
+- one of these **phrases** anywhere (`skipPhrases`):
 
 ```
-Bundle, BUNDLE, Festival in a Box, Transformers TCG, DRAGON’S ENDGAME,
-[both "Secret Lair" AND "Deck", but not "Decks", in the same title],
-They're Just Like Us but,
-Heads I Win, Tails, Deluxe Collection, Heroes of the Borderlands,
-Welcome to the Hellfire Club, D&D Sapphire Anniversary, Fan Merch,
-30th Anniversary Edition, Japanese, " JP", " SP", Countdown Kit,
-The Zeta Set
+Festival in a Box, Transformers TCG, DRAGON’S ENDGAME,
+They're Just Like Us but, Heads I Win, Tails, Deluxe Collection,
+Heroes of the Borderlands, Welcome to the Hellfire Club,
+D&D Sapphire Anniversary, Fan Merch, 30th Anniversary Edition,
+Countdown Kit, The Zeta Set
 ```
 
 This list encodes accumulated exclusions for non-card-decklist product
