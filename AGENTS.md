@@ -195,8 +195,9 @@ already fixed and **must stay fixed**:
   Scryfall calls the card, as long as the scraped name matches after
   stripping case and punctuation (`normalizeCardName`). Prefer extending
   this general mechanism over adding another one-off `strings.Replace` for
-  a new misspelling, unless the mismatch is not punctuation/case (e.g. a
-  genuine word substitution like "Xenegos" → "Xenagos"). `matchCardNumbers`
+  a new misspelling, unless the mismatch is not punctuation/case and its
+  product is numbered by OCR or backfill (e.g. "Triumph of Hordes" →
+  "Triumph of the Hordes"). `matchCardNumbers`
   also pairs a letter-level typo by elimination when it is the only card
   left unmatched in an edition of the same size (SPECIFICATIONS.md §8.5),
   so check whether that already covers the product before adding a

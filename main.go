@@ -412,11 +412,8 @@ func cleanLine(cardLine string, names *cardNames) (string, int, detectedTags, er
 	// Use upstream sheet name
 	cardLine = strings.ReplaceAll(cardLine, "Sticker Sheets", "Sticker sheet")
 
-	// Typo
-	cardLine = strings.ReplaceAll(cardLine, "Xenegos", "Xenagos")
-	cardLine = strings.ReplaceAll(cardLine, "Death Render", "Deathrender")
-	cardLine = strings.ReplaceAll(cardLine, "All is Dust", "All Is Dust")
-	cardLine = strings.ReplaceAll(cardLine, "Mistep", "Misstep")
+	// A typo neither normalizeCardName nor matching by elimination recovers:
+	// its product is only numbered by OCR, which keeps the scraped name
 	cardLine = strings.ReplaceAll(cardLine, "Triumph of Hordes", "Triumph of the Hordes")
 
 	return strings.TrimSpace(cardLine), num, tags, nil

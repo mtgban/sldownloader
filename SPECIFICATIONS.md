@@ -548,10 +548,11 @@ line are still cut. A nil `names` protects nothing. Steps, in order:
     face's name (this tool tracks front faces only).
 15. Rename `"Sticker Sheets"` → `"Sticker sheet"` (matches upstream's
     naming for that product type).
-16. Fixed typo corrections (exact substring replacements, unconditional):
-    `Xenegos`→`Xenagos`, `Death Render`→`Deathrender`,
-    `All is Dust`→`All Is Dust`, `Mistep`→`Misstep`,
-    `Triumph of Hordes`→`Triumph of the Hordes`.
+16. Fixed typo correction (exact substring replacement, unconditional):
+    `Triumph of Hordes`→`Triumph of the Hordes`. Its product ("Teenage
+    Mutant Ninja Turtles: The Mighty Mutanimals") gets its numbers only by
+    OCR, which never adopts Scryfall's spelling. Every other page typo seen
+    so far is recovered by `normalizeCardName` or by elimination (§8.5).
 17. `TrimSpace` and return `(name, count, tags, nil)`.
 
 ### 8.3 `nameTags` and word-boundary matching
