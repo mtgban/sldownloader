@@ -397,6 +397,16 @@ func TestIsSkipped(t *testing.T) {
 		{"Secret Lair x Star Trek: Lower Decks Foil Edition", false},
 		{"Secret Lair x Star Trek: Beam Me Up", false},
 		{"Warp Core Foil Bundle", true},
+		{"BIGGEST. BUNDLE. EVER.", true},
+		{"Nuestra Magia SP Foil Edition", true},
+		{"Secret Lair x Hatsune Miku: Winter Diva JP", true},
+		{"Special Guest: Junji Ito (Japanese)", true},
+		{"Secret Lair x Fan Merch Drop", true},
+		// Never inside a longer word
+		{"Secret Lair x SPONGEBOB SQUAREPANTS", false},
+		{"Secret Lair x JPEG Artifacts", false},
+		{"Secret Lair x Deckbuilders", false},
+		{"Secret Lair x Bundles of Joy", false},
 	}
 
 	for _, tt := range tests {

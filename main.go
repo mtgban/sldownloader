@@ -1149,28 +1149,41 @@ func run() int {
 	return 0
 }
 
+// Words that mark a bundle or a foreign-language product, matched on word
+// boundaries so that eg "SP" never matches inside "SPONGEBOB"
+var skipWordRegexp = regexp.MustCompile(`\b(?:Bundle|BUNDLE|Japanese|JP|SP)\b`)
+
+// Commander Decks and the Dandân Deck, not "Star Trek: Lower Decks"
+var skipDeckRegexp = regexp.MustCompile(`\bDeck\b`)
+
+// Special releases, matched anywhere in a title
+var skipPhrases = []string{
+	"Festival in a Box",
+	"Transformers TCG",
+	"DRAGON’S ENDGAME",
+	"They're Just Like Us but",
+	"Heads I Win, Tails",
+	"Deluxe Collection",
+	"Heroes of the Borderlands",
+	"Welcome to the Hellfire Club",
+	"D&D Sapphire Anniversary",
+	"Fan Merch",
+	"30th Anniversary Edition",
+	"Countdown Kit",
+	"The Zeta Set",
+}
+
 // Skip any bundle and special releases
 func isSkipped(title string) bool {
-	return strings.Contains(title, "Bundle") ||
-		strings.Contains(title, "BUNDLE") ||
-		strings.Contains(title, "Festival in a Box") ||
-		strings.Contains(title, "Transformers TCG") ||
-		strings.Contains(title, "DRAGON’S ENDGAME") ||
-		// Commander Decks and the Dandân Deck, not "Star Trek: Lower Decks"
-		(strings.Contains(title, "Secret Lair") && strings.Contains(title, "Deck") && !strings.Contains(title, "Decks")) ||
-		strings.Contains(title, "They're Just Like Us but") ||
-		strings.Contains(title, "Heads I Win, Tails") ||
-		strings.Contains(title, "Deluxe Collection") ||
-		strings.Contains(title, "Heroes of the Borderlands") ||
-		strings.Contains(title, "Welcome to the Hellfire Club") ||
-		strings.Contains(title, "D&D Sapphire Anniversary") ||
-		strings.Contains(title, "Fan Merch") ||
-		strings.Contains(title, "30th Anniversary Edition") ||
-		strings.Contains(title, "Japanese") ||
-		strings.Contains(title, " JP") ||
-		strings.Contains(title, " SP") ||
-		strings.Contains(title, "Countdown Kit") ||
-		strings.Contains(title, "The Zeta Set")
+	if skipWordRegexp.MatchString(title) {
+		return true
+	}
+	if strings.Contains(title, "Secret Lair") && skipDeckRegexp.MatchString(title) {
+		return true
+	}
+	return slices.ContainsFunc(skipPhrases, func(phrase string) bool {
+		return strings.Contains(title, phrase)
+	})
 }
 
 // The outcome of a catalog crawl, which the daily workflow reads off stdout
