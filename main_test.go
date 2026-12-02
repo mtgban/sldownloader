@@ -751,6 +751,38 @@ func scriptedScryfall(t *testing.T, replies ...scryfallReply) (*scryfall.Client,
 	return client, &requests
 }
 
+func TestSearchWithClientPages(t *testing.T) {
+	// Scryfall answers 175 cards a page; a bigger search is followed to its
+	// last page, in order
+	var pages []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		page := r.URL.Query().Get("page")
+		pages = append(pages, page)
+		switch page {
+		case "1":
+			fmt.Fprint(w, `{"object":"list","total_cards":2,"has_more":true,"next_page":"https://api.scryfall.com/cards/search?page=2","data":[{"object":"card","name":"Sol Ring","collector_number":"2822","type_line":"Artifact"}]}`)
+		case "2":
+			fmt.Fprint(w, `{"object":"list","total_cards":2,"has_more":false,"data":[{"object":"card","name":"Fog","collector_number":"2823","type_line":"Instant"}]}`)
+		default:
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	defer server.Close()
+	client, err := scryfall.NewClient(scryfall.WithBaseURL(server.URL + "/"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := searchWithClient(context.Background(), client, "set:sld cn>=2822")
+	want := []CardData{{Name: "Sol Ring", Number: "2822"}, {Name: "Fog", Number: "2823"}}
+	if err != nil || !slices.Equal(got, want) {
+		t.Errorf("searchWithClient() = %+v, %v, want %+v", got, err, want)
+	}
+	if !slices.Equal(pages, []string{"1", "2"}) {
+		t.Errorf("pages requested = %q, want [1 2]", pages)
+	}
+}
+
 func TestSearchWithClient(t *testing.T) {
 	defer func(wait time.Duration) { scryfallRateLimitWait = wait }(scryfallRateLimitWait)
 	scryfallRateLimitWait = time.Millisecond
