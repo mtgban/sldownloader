@@ -350,7 +350,7 @@ func cleanTitle(title string) (string, string) {
 	return filename, originalName
 }
 
-// In case of error, the input cards is returned as is, so this fuction can be
+// In case of error, the input cards is returned as is, so this function can be
 // reused in a loop multiple times
 func processLine(cards []CardData, line string, names *cardNames) ([]CardData, error) {
 	var card CardData

@@ -295,7 +295,7 @@ func backfillNumbers(ctx context.Context, search searchFunc, cards []CardData, r
 	}
 	log.Println("Couldn't parse all images, trying to backfill...")
 
-	// Find the longest number among those founds and the position
+	// Find the longest number among those found and the position
 	num := ""
 	pos := -1
 	for i, card := range cards {

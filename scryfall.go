@@ -208,7 +208,7 @@ func searchWithClient(ctx context.Context, client *scryfall.Client, query string
 		name := strings.Split(card.Name, " // ")[0]
 
 		number := card.CollectorNumber
-		// Special case since upstream treates faces differently
+		// Special case since upstream treats faces differently
 		if len(card.CardFaces) > 0 {
 			number += "a"
 		}
