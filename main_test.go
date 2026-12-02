@@ -9,6 +9,7 @@ import (
 	"image"
 	"image/draw"
 	"image/png"
+	"log"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -1175,6 +1176,57 @@ func TestScrapeProduct(t *testing.T) {
 	// A page without the title the scraper expects has changed its markup
 	if _, err := scrapeProduct(context.Background(), nil, nil, testNames, server.URL+"/redesigned", false); err == nil || err.Error() != "no product title found" {
 		t.Errorf("expected no product title found, got %v", err)
+	}
+}
+
+func TestHTTPGetLogsOnlyWhatGoesWrong(t *testing.T) {
+	var attempts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/flaky" && attempts.Add(1) == 1 {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		if r.URL.Path == "/gone" {
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprint(w, "ok")
+	}))
+	defer server.Close()
+
+	saved := httpClient
+	httpClient = newRetryClient()
+	httpClient.RetryWaitMax = 10 * time.Millisecond
+	defer func() { httpClient = saved }()
+	var out bytes.Buffer
+	log.SetOutput(&out)
+	defer log.SetOutput(os.Stderr)
+
+	for _, path := range []string{"/page", "/flaky"} {
+		resp, err := httpGet(context.Background(), server.URL+path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+	}
+
+	// A status that is not retried comes back as the error, logged once by
+	// the caller, not here too
+	if _, err := httpGet(context.Background(), server.URL+"/gone"); err == nil {
+		t.Fatal("expected an error for a 404")
+	}
+
+	logged := out.String()
+	if strings.Contains(logged, "/page") {
+		t.Errorf("a successful request was logged: %q", logged)
+	}
+	if strings.Contains(logged, "/gone") {
+		t.Errorf("a status that is not retried was logged: %q", logged)
+	}
+	for _, want := range []string{"GET " + server.URL + "/flaky: 503 Service Unavailable", "Retrying GET " + server.URL + "/flaky (attempt 2)"} {
+		if !strings.Contains(logged, want) {
+			t.Errorf("log %q, want it to contain %q", logged, want)
+		}
 	}
 }
 
