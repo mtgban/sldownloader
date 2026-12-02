@@ -83,7 +83,8 @@ func getNumberFromLink(ctx context.Context, client *gosseract.Client, link strin
 }
 
 // Whether the gallery shows every card twice, front and back, which its
-// title reveals by counting twice as many images as there are cards
+// title reveals by counting exactly twice as many images as there are cards;
+// one image more is a product shot, as in many galleries, not a fold
 func galleryFoldMode(doc *goquery.Document, cardCount int) bool {
 	galleryTitle := doc.Find(galleryTitleSelector).Text()
 	if !strings.Contains(galleryTitle, " (") {
@@ -94,7 +95,7 @@ func galleryFoldMode(doc *goquery.Document, cardCount int) bool {
 	expectedNum = strings.TrimLeft(expectedNum, "(")
 	expectedNum = strings.TrimRight(expectedNum, ")")
 	expectedNumber, _ := strconv.Atoi(expectedNum)
-	return expectedNumber/2 == cardCount
+	return expectedNumber == 2*cardCount
 }
 
 // Number the cards still missing one by OCR of the gallery images, which
