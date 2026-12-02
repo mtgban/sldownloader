@@ -174,6 +174,14 @@ one-line decklist made of the product's own description. Scalefast sends
 without any, as on every drop released up to 2023 and some from 2024; such
 a product has no flags and is never skipped by this rule.
 
+A Dungeons & Dragons book or set is skipped and printed the same way too
+(`isDungeonsAndDragons`): the store lists those in their own sections,
+whose names (`categories[].categoryName`) start with `bu- D&D`, eg
+`bu- D&D. Atlas` or `bu- D&D Nikola`, where every Secret Lair drop sits
+under a `bu-SL.` or campaign section.
+Such a product, eg "Heroes of Faerun", has no card list, so scraping it
+would fail on every run and hold `NEXT_PAGE` at its page.
+
 This list encodes accumulated exclusions for non-card-decklist product
 types (bundles, foreign-language SKUs, non-SLD tie-ins, booster-style
 products) that would either fail to parse meaningfully or don't belong in

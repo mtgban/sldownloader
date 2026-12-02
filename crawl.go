@@ -181,7 +181,7 @@ pages:
 					break
 				}
 			}
-			if !shouldSkip && product.isMerch() {
+			if !shouldSkip && (product.isMerch() || product.isDungeonsAndDragons()) {
 				shouldSkip = true
 				fmt.Printf("\"%s\",%s\n", product.title(), releaseDate)
 			}
@@ -241,6 +241,13 @@ type ScalefastProduct struct {
 	} `json:"descriptions"`
 	// An object of custom fields, or an empty array when there are none
 	CustomFields json.RawMessage `json:"custom_fields"`
+	// The store sections it is listed in
+	Categories []ScalefastCategory `json:"categories"`
+}
+
+// A store section, eg "bu-SL. Chaos Vault: Brain Dead" or "bu- D&D. Atlas"
+type ScalefastCategory struct {
+	CategoryName string `json:"categoryName"`
 }
 
 // The flags in the product's cf_kw_product_type custom field, eg FOIL,
@@ -262,6 +269,15 @@ func (p ScalefastProduct) isMerch() bool {
 	types := p.productTypes()
 	return slices.Contains(types, "CHAOS_VAULT") &&
 		!slices.Contains(types, "FOIL") && !slices.Contains(types, "NON_FOIL")
+}
+
+// Whether the product is a Dungeons & Dragons book or set, which the store
+// lists in its own sections, named "bu- D&D. Atlas", "bu- D&D Nikola" and
+// so on, rather than a drop of Magic cards
+func (p ScalefastProduct) isDungeonsAndDragons() bool {
+	return slices.ContainsFunc(p.Categories, func(c ScalefastCategory) bool {
+		return strings.HasPrefix(c.CategoryName, "bu- D&D")
+	})
 }
 
 func (p ScalefastProduct) title() string {
