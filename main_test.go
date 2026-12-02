@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
@@ -1292,8 +1293,9 @@ func TestKnownProducts(t *testing.T) {
 	}
 }
 
-// A catalog of pages of products, each product given as "id title", that
-// records the offsets it was asked for; total is what every page reports
+// A catalog of pages of products, each product given as "id title" or
+// "id title|FLAG,FLAG" with its cf_kw_product_type flags, that records the
+// offsets it was asked for; total is what every page reports
 type fakeCatalog struct {
 	pages   [][]string
 	total   int
@@ -1306,7 +1308,12 @@ func (c *fakeCatalog) products(_ context.Context, offset int) (*ScalefastRespons
 	if page := offset / maxItemsInResp; page < len(c.pages) {
 		for _, product := range c.pages[page] {
 			id, title, _ := strings.Cut(product, " ")
-			p := ScalefastProduct{ProductID: id}
+			title, flags, _ := strings.Cut(title, "|")
+			p := ScalefastProduct{ProductID: id, CustomFields: json.RawMessage(`[]`)}
+			if flags != "" {
+				p.CustomFields = json.RawMessage(`{"cf_kw_product_type":["` +
+					strings.ReplaceAll(flags, ",", `","`) + `"]}`)
+			}
 			p.Descriptions = append(p.Descriptions, struct {
 				Lang  string `json:"lang"`
 				Title string `json:"title"`
@@ -1324,8 +1331,8 @@ func TestCrawl(t *testing.T) {
 		first = append(first, fmt.Sprintf("%d Filler Bundle", 100+len(first)))
 	}
 	catalog := &fakeCatalog{
-		pages: [][]string{first, {"4 Broken Page", "5 Beam Me Up"}},
-		total: maxItemsInResp + 2,
+		pages: [][]string{first, {"4 Broken Page", "5 Beam Me Up|NON_FOIL,CHAOS_VAULT", "6 Magic Dragon Hat|CHAOS_VAULT,LOW_STOCK"}},
+		total: maxItemsInResp + 3,
 	}
 	scrape := func(_ context.Context, link string) (*CardSet, error) {
 		if strings.HasSuffix(link, "/4") {
@@ -1341,9 +1348,13 @@ func TestCrawl(t *testing.T) {
 	if !slices.Equal(catalog.offsets, []int{0, maxItemsInResp}) {
 		t.Errorf("catalog offsets = %v, want [0 %d]", catalog.offsets, maxItemsInResp)
 	}
-	if report.products != maxItemsInResp+2 || report.written != 2 || report.known != 1 {
+	// The hat is Chaos Vault goods, never scraped; Beam Me Up is a drop
+	if report.products != maxItemsInResp+3 || report.written != 2 || report.known != 1 {
 		t.Errorf("crawl() = %d products, %d written, %d known, want %d, 2, 1",
-			report.products, report.written, report.known, maxItemsInResp+2)
+			report.products, report.written, report.known, maxItemsInResp+3)
+	}
+	if _, err := os.Stat("Deck 6.txt"); err == nil {
+		t.Error("a decklist was written for Chaos Vault goods")
 	}
 	want := []string{"Broken Page (" + productURL + "4), page 1: no cards found"}
 	if !slices.Equal(report.failures, want) || report.nextPage != 1 {
@@ -1352,6 +1363,26 @@ func TestCrawl(t *testing.T) {
 	for _, name := range []string{"Deck 1.txt", "Deck 5.txt"} {
 		if _, err := os.Stat(name); err != nil {
 			t.Errorf("decklist %s: %v", name, err)
+		}
+	}
+}
+
+func TestScalefastProductIsMerch(t *testing.T) {
+	// custom_fields is an object, or an empty array on a product without any
+	page := `{"total": 4, "products": [
+		{"productID": "1250033", "custom_fields": {"cf_kw_product_type": ["NON_FOIL", "CHAOS_VAULT", "LOWSTOCK_OFF"]}},
+		{"productID": "1249121", "custom_fields": {"cf_kw_product_type": ["CHAOS_VAULT", "LOWSTOCK_OFF"]}},
+		{"productID": "634210", "custom_fields": []},
+		{"productID": "1255784"}
+	]}`
+	var resp ScalefastResponse
+	if err := json.Unmarshal([]byte(page), &resp); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{"1250033": false, "1249121": true, "634210": false, "1255784": false}
+	for _, p := range resp.Products {
+		if got := p.isMerch(); got != want[p.ProductID] {
+			t.Errorf("product %s (%v): isMerch() = %v, want %v", p.ProductID, p.productTypes(), got, want[p.ProductID])
 		}
 	}
 }

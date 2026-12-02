@@ -163,6 +163,17 @@ D&D Sapphire Anniversary, Fan Merch, 30th Anniversary Edition,
 Countdown Kit, The Zeta Set
 ```
 
+A product is also skipped, and printed the same way, when it is Chaos
+Vault goods rather than a drop of cards (`isMerch`): its
+`cf_kw_product_type` custom field holds `CHAOS_VAULT` but neither `FOIL`
+nor `NON_FOIL`. Every Chaos Vault drop of cards carries one of those two
+finish flags; the Brain Dead hat, the Mood Swings deckbox and a Duel
+Masters booster box carry neither, and would otherwise be scraped into a
+one-line decklist made of the product's own description. Scalefast sends
+`custom_fields` as an object, or as an empty array (`[]`) on a product
+without any, as on every drop released up to 2023 and some from 2024; such
+a product has no flags and is never skipped by this rule.
+
 This list encodes accumulated exclusions for non-card-decklist product
 types (bundles, foreign-language SKUs, non-SLD tie-ins, booster-style
 products) that would either fail to parse meaningfully or don't belong in
