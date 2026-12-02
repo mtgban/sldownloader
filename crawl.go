@@ -1,0 +1,266 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+)
+
+// Words that mark a bundle or a foreign-language product, matched on word
+// boundaries so that eg "SP" never matches inside "SPONGEBOB"
+var skipWordRegexp = regexp.MustCompile(`\b(?:Bundle|BUNDLE|Japanese|JP|SP)\b`)
+
+// Commander Decks and the Dandân Deck, not "Star Trek: Lower Decks"
+var skipDeckRegexp = regexp.MustCompile(`\bDeck\b`)
+
+// Special releases, matched anywhere in a title
+var skipPhrases = []string{
+	"Festival in a Box",
+	"Transformers TCG",
+	"DRAGON’S ENDGAME",
+	"They're Just Like Us but",
+	"Heads I Win, Tails",
+	"Deluxe Collection",
+	"Heroes of the Borderlands",
+	"Welcome to the Hellfire Club",
+	"D&D Sapphire Anniversary",
+	"Fan Merch",
+	"30th Anniversary Edition",
+	"Countdown Kit",
+	"The Zeta Set",
+}
+
+// Skip any bundle and special releases
+func isSkipped(title string) bool {
+	if skipWordRegexp.MatchString(title) {
+		return true
+	}
+	if strings.Contains(title, "Secret Lair") && skipDeckRegexp.MatchString(title) {
+		return true
+	}
+	return slices.ContainsFunc(skipPhrases, func(phrase string) bool {
+		return strings.Contains(title, phrase)
+	})
+}
+
+// The outcome of a catalog crawl, which the daily workflow reads off stdout
+type crawlReport struct {
+	// Products found in the catalog, including skipped ones
+	products int
+	// Decklists written
+	written int
+	// Products not scraped because a decklist already names them (knownProducts)
+	known int
+	// Where the next crawl should start
+	nextPage int
+	// One line per product, or catalog page, that failed
+	failures []string
+	// The page of the first failure that a later crawl may get past, when
+	// retry is set
+	retryPage int
+	retry     bool
+}
+
+// Record a failure on page, logging it too; the next crawl starts from the
+// first such page to try again
+func (r *crawlReport) fail(page int, failure string) {
+	r.failForGood(page, failure)
+	if !r.retry {
+		r.retryPage, r.retry = page, true
+	}
+}
+
+// Record a failure that would only repeat on another try, such as a
+// decklist name already taken, so it never holds the next crawl back
+func (r *crawlReport) failForGood(page int, failure string) {
+	failure = strings.ReplaceAll(failure, "\n", " ")
+	log.Println("page", page, "-", failure)
+	r.failures = append(r.failures, failure)
+}
+
+// Whether the crawl produced nothing because something went wrong: every
+// product failed, the catalog could not be fetched, or it had no products
+// from the start page on. A partial failure is only listed for someone to
+// look at, a page of nothing but skipped products is not a failure, and a
+// product with a decklist already counts as one written
+func (r *crawlReport) failed() bool {
+	return r.written+r.known == 0 && (len(r.failures) > 0 || r.products == 0)
+}
+
+// Where the next crawl should start: the last page with products, where new
+// products land, or the first page where something failed that a retry may
+// get past; where this crawl started when no page had products (lastPage -1)
+func (r *crawlReport) resumePage(startPage, lastPage int) int {
+	page := startPage
+	if lastPage >= 0 {
+		page = lastPage
+	}
+	if r.retry && r.retryPage < page {
+		page = r.retryPage
+	}
+	return page
+}
+
+// The product page of a decklist's SOURCE line, with the product ID in it
+var sourceProductRegexp = regexp.MustCompile(`(?m)^// SOURCE: https://secretlair\.wizards\.com/\S*/product/(\d+)\s*$`)
+
+// The IDs of the products whose decklists are in dir, read off their SOURCE
+// lines: upstream renames decklists, so a file name does not identify one
+func knownProducts(dir string) (map[string]bool, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	known := map[string]bool{}
+	for _, entry := range entries {
+		if entry.IsDir() || filepath.Ext(entry.Name()) != ".txt" {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		if err != nil {
+			return nil, err
+		}
+		for _, match := range sourceProductRegexp.FindAllSubmatch(data, -1) {
+			known[string(match[1])] = true
+		}
+	}
+	return known, nil
+}
+
+// One page of the catalog, from offset on, which tests replace
+type catalogFunc func(ctx context.Context, offset int) (*ScalefastResponse, error)
+
+// A product page turned into a decklist, which tests replace
+type scrapeFunc func(ctx context.Context, link string) (*CardSet, error)
+
+// Crawl the catalog from startPage up to its last page, as the catalog's
+// total counts them, or to the first empty page, writing out a decklist for
+// every product not on the skip list and not already known
+func crawl(ctx context.Context, catalog catalogFunc, scrape scrapeFunc, known map[string]bool, startPage int) crawlReport {
+	var report crawlReport
+	lastPage := -1
+
+pages:
+	for page := startPage; ; page++ {
+		if err := ctx.Err(); err != nil {
+			report.fail(page, "interrupted: "+err.Error())
+			break
+		}
+		resp, err := catalog(ctx, page*maxItemsInResp)
+		if err != nil {
+			report.fail(page, fmt.Sprintf("catalog page %d: %v", page, err))
+			break
+		}
+		if len(resp.Products) == 0 {
+			break
+		}
+		lastPage = page
+
+		for _, product := range resp.Products {
+			if err := ctx.Err(); err != nil {
+				report.fail(page, "interrupted: "+err.Error())
+				break pages
+			}
+			report.products++
+			releaseDate := product.ReleaseDate.Format("2006-01-02")
+
+			shouldSkip := false
+			for _, desc := range product.Descriptions {
+				if isSkipped(desc.Title) {
+					shouldSkip = true
+					fmt.Printf("\"%s\",%s\n", desc.Title, releaseDate)
+					break
+				}
+			}
+			if shouldSkip {
+				continue
+			}
+			if known[product.ProductID] {
+				report.known++
+				continue
+			}
+
+			link := productURL + product.ProductID
+			cardSet, err := scrape(ctx, link)
+			if err == nil {
+				err = dumpCards(cardSet, link, releaseDate, cardSet.Filename)
+			}
+			if err != nil {
+				failure := fmt.Sprintf("%s (%s), page %d: %v", product.title(), link, page, err)
+				if errors.Is(err, errDecklistExists) {
+					report.failForGood(page, failure)
+				} else {
+					report.fail(page, failure)
+				}
+				continue
+			}
+			report.written++
+		}
+
+		// Nothing past the catalog's total, should its pages never run dry
+		if resp.Total > 0 && (page+1)*maxItemsInResp >= resp.Total {
+			break
+		}
+	}
+
+	report.nextPage = report.resumePage(startPage, lastPage)
+	return report
+}
+
+const (
+	productURL     = "https://secretlair.wizards.com/us/product/"
+	maxItemsInResp = 50
+	scalefastURL   = "https://storesearch.eu.scalefast.com/StoreSearch?userID=10751401&locale=en_US&currency=USD&crit=ALL&sort=release_date&count=50&env=prod&offset="
+)
+
+type ScalefastResponse struct {
+	Count    int                `json:"count"`
+	Total    int                `json:"total"`
+	Products []ScalefastProduct `json:"products"`
+}
+
+type ScalefastProduct struct {
+	ProductID    string    `json:"productID"`
+	ReleaseDate  time.Time `json:"release_date"`
+	Descriptions []struct {
+		Lang  string `json:"lang"`
+		Title string `json:"title"`
+	} `json:"descriptions"`
+}
+
+func (p ScalefastProduct) title() string {
+	if len(p.Descriptions) > 0 {
+		return p.Descriptions[0].Title
+	}
+	return p.ProductID
+}
+
+func getProducts(ctx context.Context, offset int) (*ScalefastResponse, error) {
+	resp, err := httpGet(ctx, scalefastURL+fmt.Sprint(offset))
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+
+	var response ScalefastResponse
+	err = json.Unmarshal(data, &response)
+	if err != nil {
+		return nil, err
+	}
+
+	return &response, nil
+}

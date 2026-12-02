@@ -10,8 +10,8 @@ domain gotchas, and workflow rules. For **what the tool does**, see
 
 ## 1. What this repository is
 
-`sldownloader` is a single-binary Go CLI (package `main`, two files: `main.go`
-and `scryfall.go`) that scrapes Secret Lair Drop product pages from
+`sldownloader` is a single-binary Go CLI (package `main`, one file per stage
+of the pipeline, §3) that scrapes Secret Lair Drop product pages from
 `secretlair.wizards.com`, extracts card names and collector numbers using a
 combination of HTML scraping, Scryfall lookups, OCR, and hand-tuned string
 heuristics, and writes out `.txt` decklist files formatted for
@@ -106,7 +106,14 @@ due to network I/O and the Scryfall rate limiter (2 searches/s, see §4.4).
 | File | Contents |
 |---|---|
 | [Makefile](Makefile) | `build`, `vet`, `test`, `lint` and `check`, with the macOS cgo flags set (§2). |
-| [main.go](main.go) | Everything except the Scryfall client: the CLI (`run`, `-version`), the catalog crawl and its report (`crawl`, `crawlReport`, `getProducts`, and `knownProducts`, which skips products whose decklist is already upstream under any file name), fetching (`httpGet`), product-page scraping (`scrapeProduct`, run as `fetchProductPage`, `parseCardList`, `matchEdition`, `ocrNumbers` and `backfillNumbers`), name and title cleaning (`cleanLine`, `cardNames`, `cleanTitle`, `nameTags`), OCR (`getNumberFromLink`, `extractNumber`), and file output (`formatCards`, `dumpCards`). |
+| [main.go](main.go) | The CLI: flags, the explicit-URL and catalog-crawl modes, the stdout report (`run`), and `-version` (`formatVersion`). |
+| [crawl.go](crawl.go) | The catalog crawl and its report (`crawl`, `crawlReport`, `getProducts` and the Scalefast types), the skip list (`isSkipped`), and `knownProducts`, which skips products whose decklist is already upstream under any file name. |
+| [scrape.go](scrape.go) | One product page: `scrapeProduct`, run as `fetchProductPage`, `parseCardList`, `matchEdition`, `ocrNumbers` and `backfillNumbers`, plus the page's CSS selectors (§4.5). |
+| [match.go](match.go) | Numbering the cards: edition matching (`matchEdition`, `closeEdition`, `foldTitle`), aligning names (`matchCardNumbers`, `canonicalName`, `normalizeCardName`, `inheritFinish`), sorting and backfill (`sortCardsByNumber`, `backfillNumbers`). |
+| [clean.go](clean.go) | Name and title cleaning (`cleanLine`, `cardNames`, `nameTags`, `processLine`, `cleanTitle`, `replacerStrings`). |
+| [ocr.go](ocr.go) | OCR of the gallery images (`ocrNumbers`, `galleryFoldMode`, `getNumberFromLink`, `extractNumber`). |
+| [fetch.go](fetch.go) | The shared HTTP client for everything outside the Scryfall API (`httpGet`, `newRetryClient`, §4.4). |
+| [decklist.go](decklist.go) | The card types (`CardSet`, `CardData`) and file output (`formatCards`, `dumpCards`). |
 | [scryfall.go](scryfall.go) | The Scryfall integration: scraping `scryfall.com/sets/sld` for per-edition search headers (`loadScryfallHeaders`), the card-name catalog that protects real names from `cleanLine` (`loadCardNames`), the rate-limited shared client (`getScryfallClient`), and card search (`search`, `searchWithClient`, `searchURI`), which tells "no such card" apart from a Scryfall failure (`isScryfallError`). |
 | [main_test.go](main_test.go) | Table-driven tests for the string helpers (`cleanLine`, `cleanTitle`, `matchCardNumbers` and the rest), and offline tests of every pipeline step: `parseCardList`, `galleryFoldMode`, `parseEditionHeaders` and `scrapeProduct` on short hand-written HTML snippets (`scrapeProduct` and `httpGet` through a local `httptest` server), `matchEdition` and `backfillNumbers` against canned search results (`fakeSearch`), `searchWithClient` and `searchCache` against replayed Scryfall replies, `getNumberFromLink` on a blank image, and the crawl itself (`crawl` against a `fakeCatalog` and a fake scrape), its report and interruption. No product page is saved into the repo. |
 | [.github/workflows/new-sld-pr.yml](.github/workflows/new-sld-pr.yml) | The daily automation: build the tool, run it against a page range remembered in a GitHub Actions repo variable (`SLD_LAST_PAGE`), diff the output against a fork of `taw/magic-preconstructed-decks`, push a branch, open a PR upstream. A failed scheduled run posts to Discord through the `DISCORD_WEBHOOK_URL` secret, and the next good run posts that it recovered (SPECIFICATIONS.md §4.2). Runs no tests itself. |
@@ -128,9 +135,9 @@ This tool exists because Secret Lair product pages are messy, semi-structured
 HTML written for humans, not machines, and matching what they say to actual
 Magic cards requires several layers of fallback. Read this section before
 "fixing" anything that looks like an odd special case — it is very likely
-there for a reason a past run surfaced. Check `git log -p -- main.go` for the
-commit that introduced a given special-case string if its purpose isn't
-obvious; the history is full of one-line fixes for one specific drop.
+there for a reason a past run surfaced. Check `git log -S'<the string>' -p`
+for the commit that introduced a given special-case string if its purpose
+isn't obvious; the history is full of one-line fixes for one specific drop.
 
 ### 4.1 The matching pipeline (high level — full detail in SPECIFICATIONS.md)
 
@@ -154,7 +161,7 @@ obvious; the history is full of one-line fixes for one specific drop.
 
 ### 4.2 Collector numbers are always 3+ digits for this domain
 
-`extractNumber` in main.go only accepts OCR'd digit strings longer than 2
+`extractNumber` in ocr.go only accepts OCR'd digit strings longer than 2
 characters. **This is intentional, not a bug**: Secret Lair collector numbers
 in the `SLD` set are always 3 or more digits. Do not "fix" this to accept
 1–2 digit numbers — a prior review suggested it and the maintainer explicitly
@@ -164,7 +171,7 @@ numbers, treat that as a genuinely new requirement to discuss, not a bug fix.
 
 ### 4.3 Name-cleaning is a minefield of one-off fixes
 
-`nameTags` (main.go) and `replacerStrings` (main.go) are both lists of
+`nameTags` (clean.go) and `replacerStrings` (clean.go) are both lists of
 string substitutions accumulated over many real Secret Lair drops, each
 entry earned by a wrongly-parsed card name in a past run. Examples of traps
 already fixed and **must stay fixed**:
@@ -252,7 +259,7 @@ full before each retry, turning one bad page into a four-hour stall.
 ### 4.5 CSS selectors are tied to the sites' current markup
 
 Every selector the scraper uses is a named, commented constant: the
-Wizards product page's in main.go (`productTitleSelector`,
+Wizards product page's in scrape.go (`productTitleSelector`,
 `cardListSelector`, `galleryTitleSelector`, `galleryImageSelector`) and the scryfall.com set page's in scryfall.go
 (`editionHeaderSelector`). A redesign of either site breaks these first.
 It shows up as `FAILED ... no product title found` or `no cards found`
@@ -267,7 +274,7 @@ before suspecting the parsing logic, and fix the constant.
 Full detail is in SPECIFICATIONS.md. The parts most relevant to *changing
 code safely*:
 
-- **Scalefast catalog API** (`getProducts` in main.go) — paginated JSON,
+- **Scalefast catalog API** (`getProducts` in crawl.go) — paginated JSON,
   50 items/page, used only by the `-page` crawl mode, not the explicit-URL
   mode. No auth, no documented rate limit; the code applies none beyond
   `httpGet`'s retries.

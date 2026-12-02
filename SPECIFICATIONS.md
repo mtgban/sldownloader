@@ -8,7 +8,8 @@ miss on a casual read of the source. It is not a tutorial — for that, see
 [README.md](README.md). For contribution/workflow guidance, see
 [AGENTS.md](AGENTS.md).
 
-Function names refer to [main.go](main.go) and [scryfall.go](scryfall.go).
+Function names refer to the Go files in the repository root, all
+`package main`; AGENTS.md §3 lists which file holds what.
 Every PR that changes behavior described here updates this document too
 (AGENTS.md §8), so a mismatch with the code is a bug in one or the other.
 
@@ -58,7 +59,7 @@ sldownloader -version
 
 | Source | Protocol | Used for | Client |
 |---|---|---|---|
-| Scalefast Store Search API | JSON, paginated, no auth (`scalefastURL` in main.go) | Enumerating Secret Lair catalog products in catalog-crawl mode | `httpGet` (§3 below) |
+| Scalefast Store Search API | JSON, paginated, no auth (`scalefastURL` in crawl.go) | Enumerating Secret Lair catalog products in catalog-crawl mode | `httpGet` (§3 below) |
 | `secretlair.wizards.com/.../product/<id>` | HTML | The actual card list, title, and image gallery for one product, and the gallery images OCR reads | `httpGet` |
 | `scryfall.com/sets/sld` | HTML (scraped, **not** the JSON API) | The list of `(edition title, prebuilt search URI)` pairs used for the primary name-matching pass | `httpGet`, once per process run |
 | `api.scryfall.com` | REST/JSON, via [go-scryfall](https://github.com/BlueMonday/go-scryfall) | Card search/validation: resolving an edition's card list, and validating OCR/backfill guesses; once per run, the full card-name catalog that protects real names from `cleanLine`'s cuts (§9.5) | Single shared, lazily-constructed client rate-limited to 2 req/s with no burst (`getScryfallClient`) — see §9.2 |
@@ -144,7 +145,7 @@ output file (§6.1).
 A product is skipped (never scraped) if **any** of its `Descriptions`
 entries — across all languages present in the API response, not just
 English — has a `Title` that matches any of the following (case-sensitive,
-exact strings as they appear in `main.go`):
+exact strings as they appear in `crawl.go`):
 
 - one of these **words**, on word boundaries only (`skipWordRegexp`), so
   that eg `SP` never matches inside "SPONGEBOB" or `JP` inside "JPEG":
