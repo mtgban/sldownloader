@@ -892,10 +892,12 @@ wrapping), never by the error text. `search` gets the shared client
 (§9.2) and hands off to `searchWithClient(ctx, client, query)`, which the
 tests drive against a local server.
 
-**Pagination is not followed** — only the first page of results (175
-cards) is used. Every query this tool sends is one edition, or one card
-by name and number, so none comes close; a new caller that searches for
-something broader must follow `HasMore`/`NextPage` itself.
+**Every page is read**: Scryfall answers 175 cards a page, and
+`searchWithClient` asks for page 1, 2, … (`SearchCardsOptions.Page`) for
+as long as a page says `has_more`, each request paced by the shared
+limiter and waiting out one `rate_limited` answer like the first
+(`searchPage`). Every query this tool sends today is one edition, or one
+card by name and number, so each is still a single request.
 
 ### 9.4 `searchURI(ctx, search, uri) ([]CardData, error)`
 
@@ -1010,8 +1012,6 @@ needs a newer Go raises the `go` line.
 
 ## 12. Known limitations
 
-- Scryfall search results past the first page of 175 cards are ignored
-  (§9.3); no query this tool sends comes close.
 - OCR never returns a 1- or 2-digit collector number (§10.3), by design:
   SLD numbers are always 3+ digits.
 - A redesign of the Wizards product pages or the scryfall.com set page

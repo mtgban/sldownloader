@@ -166,6 +166,21 @@ func search(ctx context.Context, query string) ([]CardData, error) {
 	return scryfallSearchCache.search(ctx, client, query)
 }
 
+// One page of a search, waiting out a rate_limited answer once
+func searchPage(ctx context.Context, client *scryfall.Client, query string, so scryfall.SearchCardsOptions) (scryfall.CardListResponse, error) {
+	result, err := client.SearchCards(ctx, query, so)
+	if isScryfallError(err, "rate_limited") {
+		log.Printf("Rate limited by Scryfall, retrying in %s", scryfallRateLimitWait)
+		select {
+		case <-ctx.Done():
+			return scryfall.CardListResponse{}, ctx.Err()
+		case <-time.After(scryfallRateLimitWait):
+		}
+		result, err = client.SearchCards(ctx, query, so)
+	}
+	return result, err
+}
+
 // A query that matches no card returns no cards and no error. Anything else
 // Scryfall refuses (rate limiting that outlasts one wait, a server or network
 // error, a malformed query) is an error, never mistaken for no such card.
@@ -176,25 +191,25 @@ func searchWithClient(ctx context.Context, client *scryfall.Client, query string
 		Dir:           scryfall.DirAsc, // Order by CNs
 		IncludeExtras: true,
 	}
-	result, err := client.SearchCards(ctx, query, so)
-	if isScryfallError(err, "rate_limited") {
-		log.Printf("Rate limited by Scryfall, retrying in %s", scryfallRateLimitWait)
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(scryfallRateLimitWait):
+	// Every page of results, not only the first 175 cards
+	var cards []scryfall.Card
+	for page := 1; ; page++ {
+		so.Page = page
+		result, err := searchPage(ctx, client, query, so)
+		if isScryfallError(err, "not_found") {
+			break
 		}
-		result, err = client.SearchCards(ctx, query, so)
-	}
-	if isScryfallError(err, "not_found") {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("scryfall search %q: %w", query, err)
+		if err != nil {
+			return nil, fmt.Errorf("scryfall search %q: %w", query, err)
+		}
+		cards = append(cards, result.Cards...)
+		if !result.HasMore {
+			break
+		}
 	}
 
 	var out []CardData
-	for _, card := range result.Cards {
+	for _, card := range cards {
 		// Make sure to exclude bonus cards, they are tracked elsewhere
 		if slices.Contains(card.PromoTypes, "sldbonus") {
 			continue
