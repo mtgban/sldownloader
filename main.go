@@ -707,7 +707,7 @@ const (
 // The Scryfall card search, which tests replace with canned results
 type searchFunc func(ctx context.Context, query string) ([]CardData, error)
 
-func scrapeProduct(ctx context.Context, headers []scryfallHeader, names *cardNames, link string, doOCR bool) (*CardSet, error) {
+func scrapeProduct(ctx context.Context, search searchFunc, headers []scryfallHeader, names *cardNames, link string, doOCR bool) (*CardSet, error) {
 	doc, err := fetchProductPage(ctx, link)
 	if err != nil {
 		return nil, err
@@ -1099,6 +1099,10 @@ func run() int {
 	}
 	log.Println("Loaded", len(names.names), "Scryfall card names and front faces")
 
+	scrape := func(ctx context.Context, link string) (*CardSet, error) {
+		return scrapeProduct(ctx, search, headers, names, link, *doOCROpt)
+	}
+
 	if args := flag.Args(); len(args) > 0 {
 		exitCode := 0
 		for i, arg := range args {
@@ -1106,7 +1110,7 @@ func run() int {
 				log.Println("Interrupted")
 				return 1
 			}
-			cardSet, err := scrapeProduct(ctx, headers, names, arg, *doOCROpt)
+			cardSet, err := scrape(ctx, arg)
 			if err != nil {
 				log.Println("page", i, "-", err)
 				exitCode = 1
@@ -1134,7 +1138,7 @@ func run() int {
 		return 1
 	}
 
-	report := crawl(ctx, headers, names, known, *pageOpt, *doOCROpt)
+	report := crawl(ctx, getProducts, scrape, known, *pageOpt)
 
 	for _, failure := range report.failures {
 		fmt.Println("FAILED", failure)
@@ -1248,9 +1252,16 @@ func knownProducts(dir string) (map[string]bool, error) {
 	return known, nil
 }
 
-// Crawl the catalog from startPage up to the first empty page, writing out a
-// decklist for every product not on the skip list and not already known
-func crawl(ctx context.Context, headers []scryfallHeader, names *cardNames, known map[string]bool, startPage int, doOCR bool) crawlReport {
+// One page of the catalog, from offset on, which tests replace
+type catalogFunc func(ctx context.Context, offset int) (*ScalefastResponse, error)
+
+// A product page turned into a decklist, which tests replace
+type scrapeFunc func(ctx context.Context, link string) (*CardSet, error)
+
+// Crawl the catalog from startPage up to its last page, as the catalog's
+// total counts them, or to the first empty page, writing out a decklist for
+// every product not on the skip list and not already known
+func crawl(ctx context.Context, catalog catalogFunc, scrape scrapeFunc, known map[string]bool, startPage int) crawlReport {
 	var report crawlReport
 	lastPage := -1
 
@@ -1260,7 +1271,7 @@ pages:
 			report.fail(page, "interrupted: "+err.Error())
 			break
 		}
-		resp, err := getProducts(ctx, page*maxItemsInResp)
+		resp, err := catalog(ctx, page*maxItemsInResp)
 		if err != nil {
 			report.fail(page, fmt.Sprintf("catalog page %d: %v", page, err))
 			break
@@ -1295,7 +1306,7 @@ pages:
 			}
 
 			link := productURL + product.ProductID
-			cardSet, err := scrapeProduct(ctx, headers, names, link, doOCR)
+			cardSet, err := scrape(ctx, link)
 			if err == nil {
 				err = dumpCards(cardSet, link, releaseDate, cardSet.Filename)
 			}
@@ -1304,6 +1315,11 @@ pages:
 				continue
 			}
 			report.written++
+		}
+
+		// Nothing past the catalog's total, should its pages never run dry
+		if resp.Total > 0 && (page+1)*maxItemsInResp >= resp.Total {
+			break
 		}
 	}
 
