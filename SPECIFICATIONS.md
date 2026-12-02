@@ -310,9 +310,26 @@ in scrape/DOM order:
    **stops** (`match.matched = true`) — no further headers are tried even
    if a later one might have matched more cards.
 
-If **no** header ever produces usable results, `match.matched` stays
-`false` and `scrapeProduct` runs the OCR pass (§5.5) for this product,
-regardless of the `-ocr` flag's value.
+If **no** header produces usable results, one more header is tried
+(`closeEdition`): the only one whose title is at most one letter away from
+`matchTitle`'s. Both titles are first reduced to lowercase letters and
+digits without accents (`editionKey`), so punctuation never counts ("Thalia:
+Beyond the Helvault" and "Thalia - Beyond the Helvault" are equal). The
+title's numbers must also be identical, since a volume, year or class
+number names a different edition however close the rest is: "Class of '88"
+never takes "Class of '87". If the headers that qualify reduce to two or
+more different titles, none is tried; one edition listed under several
+headers is tried under each in page order, as in the loop above.
+This recovers a typo on either side that the subsequence test cannot
+bridge, such as Scryfall's "Teenage Mutant Ninja Turtles: The Might
+Mutanimals" for Wizards' "Mighty". The header found is searched and applied
+exactly as in steps 2–4, and is logged as `Trying Scryfall's "<title>", a
+letter away from "<matchTitle>"` for each header tried. Because it only runs when nothing else
+matched, it never changes the edition a product matched before.
+
+If that also produces nothing, `match.matched` stays `false` and
+`scrapeProduct` runs the OCR pass (§5.5) for this product, regardless of
+the `-ocr` flag's value.
 
 ### 5.4 Sort
 

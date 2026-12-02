@@ -800,9 +800,10 @@ type editionMatch struct {
 
 // Number the cards from the first Scryfall edition whose title matches the
 // product's and whose search returns cards: aligned by name when the counts
-// agree, replaced by Scryfall's list when they do not. A search Scryfall
-// rejects as malformed moves on to the next edition; any other Scryfall
-// error fails the product
+// agree, replaced by Scryfall's list when they do not. When no title
+// matches, the one edition a letter away is tried (closeEdition). A search
+// Scryfall rejects as malformed moves on to the next edition; any other
+// Scryfall error fails the product
 func matchEdition(ctx context.Context, search searchFunc, headers []scryfallHeader, title string, cards []CardData) (editionMatch, error) {
 	match := editionMatch{cards: cards}
 	matchTitle := title
@@ -810,25 +811,20 @@ func matchEdition(ctx context.Context, search searchFunc, headers []scryfallHead
 	matchTitle = strings.ReplaceAll(matchTitle, " Raised", "")
 	matchTitle = strings.ReplaceAll(matchTitle, " Galaxy", "")
 
-	for _, header := range headers {
-		a := foldTitle(matchTitle)
-		b := foldTitle(header.Title)
-		if !fuzzy.Match(a, b) && !strings.Contains(a, b) && !strings.Contains(b, a) {
-			continue
-		}
-
+	// Number the cards from header's search, reporting whether it had any
+	try := func(header scryfallHeader) (bool, error) {
 		results, err := searchURI(ctx, search, header.URI)
 		if isScryfallError(err, "bad_request") {
 			log.Println(err)
 			match.rejected = err
-			continue
+			return false, nil
 		}
 		if err != nil {
-			return match, err
+			return false, err
 		}
 		if len(results) == 0 {
 			log.Println("empty result set from Scryfall, ignoring")
-			continue
+			return false, nil
 		}
 
 		log.Printf("Found these possible card numbers: %+v", results)
@@ -839,12 +835,70 @@ func matchEdition(ctx context.Context, search searchFunc, headers []scryfallHead
 			matchCardNumbers(match.cards, results)
 		}
 		match.matched = true
-		break
+		return true, nil
+	}
+
+	a := foldTitle(matchTitle)
+	for _, header := range headers {
+		b := foldTitle(header.Title)
+		if !fuzzy.Match(a, b) && !strings.Contains(a, b) && !strings.Contains(b, a) {
+			continue
+		}
+		found, err := try(header)
+		if err != nil {
+			return match, err
+		}
+		if found {
+			break
+		}
+	}
+	if !match.matched {
+		for _, header := range closeEdition(headers, matchTitle) {
+			log.Printf("Trying Scryfall's %q, a letter away from %q", header.Title, matchTitle)
+			found, err := try(header)
+			if err != nil {
+				return match, err
+			}
+			if found {
+				break
+			}
+		}
 	}
 	if !match.matched {
 		log.Println(matchTitle, "was not found, will try OCR")
 	}
 	return match, nil
+}
+
+// A title reduced to its lowercase letters and digits, without accents, so
+// that "Thalia: Beyond the Helvault" and "Thalia - Beyond the Helvault" agree
+func editionKey(title string) string {
+	return normalizeCardName(foldTitle(title))
+}
+
+// The headers of the edition whose title is at most one letter away from
+// title's, with the same numbers in both, when exactly one edition is: a
+// typo on either side, as in Scryfall's "The Might Mutanimals", but never
+// "Class of '87" for '88. An edition listed under several headers returns
+// them all, in page order
+func closeEdition(headers []scryfallHeader, title string) []scryfallHeader {
+	numbers := func(key string) string {
+		return strings.Join(strings.FieldsFunc(key, func(r rune) bool { return !unicode.IsDigit(r) }), " ")
+	}
+	key := editionKey(title)
+	var found []scryfallHeader
+	editions := map[string]bool{}
+	for _, header := range headers {
+		other := editionKey(header.Title)
+		if numbers(other) == numbers(key) && fuzzy.LevenshteinDistance(key, other) <= 1 {
+			found = append(found, header)
+			editions[other] = true
+		}
+	}
+	if len(editions) != 1 {
+		return nil
+	}
+	return found
 }
 
 // Lowercase a title and strip its accents, since Wizards and Scryfall do

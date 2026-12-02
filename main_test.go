@@ -934,6 +934,13 @@ func TestMatchEdition(t *testing.T) {
 		{Title: "Lofi Girl: Beats to Cast To", URI: "https://scryfall.com/search?q=lofi"},
 		{Title: "Lofi Girl: Beats to Cast To", URI: "https://scryfall.com/search?q=lofi2"},
 		{Title: "Artist Series: Veronique Meignaud", URI: "https://scryfall.com/search?q=meignaud"},
+		{Title: "Teenage Mutant Ninja Turtles: The Might Mutanimals", URI: "https://scryfall.com/search?q=mutanimals"},
+		{Title: "Marvel: Hulk SMASH!", URI: "https://scryfall.com/search?q=hulk"},
+		{Title: "Marvel: Hulk SMASH!", URI: "https://scryfall.com/search?q=hulk2"},
+		{Title: "Secret Lair High: Class of '87", URI: "https://scryfall.com/search?q=class87"},
+		{Title: "Thalia - Beyond the Helvault", URI: "https://scryfall.com/search?q=thalia"},
+		{Title: "Pixel Lands 01.jpg", URI: "https://scryfall.com/search?q=lands1"},
+		{Title: "Pixel Lands 01.jpq", URI: "https://scryfall.com/search?q=lands1jpq"},
 	}
 	edition := []CardData{
 		{Name: "Felidar Guardian", Number: "2821"},
@@ -1009,6 +1016,43 @@ func TestMatchEdition(t *testing.T) {
 			name:  "no edition matches",
 			title: "Secret Lair x Something Else Entirely",
 			cards: scraped(),
+		},
+		{
+			// Scryfall's title has a typo the subsequence match cannot bridge
+			name:    "an edition a letter away matches",
+			title:   "Teenage Mutant Ninja Turtles: The Mighty Mutanimals",
+			search:  fakeSearch{results: map[string][]CardData{"mutanimals": edition}},
+			cards:   []CardData{{Name: "Sol Ring", Number: "2822", Count: 1, Foil: true}, {Name: "Felidar Guardian", Number: "2821", Count: 1, Foil: true}},
+			matched: true,
+		},
+		{
+			name:    "punctuation is ignored a letter away",
+			title:   "Thalia: Beyond the Helvault",
+			search:  fakeSearch{results: map[string][]CardData{"thalia": edition}},
+			cards:   []CardData{{Name: "Sol Ring", Number: "2822", Count: 1, Foil: true}, {Name: "Felidar Guardian", Number: "2821", Count: 1, Foil: true}},
+			matched: true,
+		},
+		{
+			// One edition under two headers is still one edition: an
+			// empty search moves on to its next header
+			name:    "an edition a letter away is tried under each of its headers",
+			title:   "Marvel's Hulk: SMASH!",
+			search:  fakeSearch{results: map[string][]CardData{"hulk2": edition}},
+			cards:   []CardData{{Name: "Sol Ring", Number: "2822", Count: 1, Foil: true}, {Name: "Felidar Guardian", Number: "2821", Count: 1, Foil: true}},
+			matched: true,
+		},
+		{
+			// A different number is a different edition, however close
+			name:   "an edition a digit away never matches",
+			title:  "Secret Lair High: Class of '88",
+			search: fakeSearch{results: map[string][]CardData{"class87": edition}},
+			cards:  scraped(),
+		},
+		{
+			name:   "two editions a letter away match neither",
+			title:  "Pixel Lands 01.jpx",
+			search: fakeSearch{results: map[string][]CardData{"lands1": edition, "lands1jpq": edition}},
+			cards:  scraped(),
 		},
 	}
 
