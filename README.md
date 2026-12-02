@@ -12,7 +12,7 @@ The only drop that matters is a downloaded one
 - Matches each product to its Scryfall edition to number the cards, keeping Scryfall's spelling of each name.
 - Uses OCR on the image gallery, to discover the collector number from the image itself.
 - Backfills missing numbers by inferring contiguous sequences when possible.
-- Runs daily in GitHub Actions and opens a PR upstream with any new drops, listing products that failed.
+- Runs daily in GitHub Actions and opens a PR upstream with any new drops, listing products that failed; a failed run posts to Discord.
 
 ---
 

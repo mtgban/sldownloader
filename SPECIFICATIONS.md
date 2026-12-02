@@ -187,6 +187,15 @@ or catalog page failed), or when the catalog had no products at all from
 the start page on (a wrong `SLD_LAST_PAGE`). A `1` stops the workflow
 before it opens a PR or moves `SLD_LAST_PAGE`.
 
+A scheduled run whose sync job fails or is cancelled, for that reason or
+any other, posts the run link and its `FAILED` lines to Discord through the
+`DISCORD_WEBHOOK_URL` repository secret, once per run for as long as it
+keeps failing. The first successful run on `master`, scheduled or manual,
+after such a post says that the sync recovered; it looks back at the `sync`
+job of earlier `master` runs, so a failure elsewhere in a run, or a failed
+manual run, never triggers it. A failed manual run posts nothing, and a run that succeeds with some products failed lists them
+in the PR body only.
+
 ### 4.3 Products already upstream (`knownProducts`)
 
 Before crawling, `knownProducts` reads every `.txt` file in the working
