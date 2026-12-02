@@ -181,6 +181,10 @@ pages:
 					break
 				}
 			}
+			if !shouldSkip && product.isMerch() {
+				shouldSkip = true
+				fmt.Printf("\"%s\",%s\n", product.title(), releaseDate)
+			}
 			if shouldSkip {
 				continue
 			}
@@ -235,6 +239,29 @@ type ScalefastProduct struct {
 		Lang  string `json:"lang"`
 		Title string `json:"title"`
 	} `json:"descriptions"`
+	// An object of custom fields, or an empty array when there are none
+	CustomFields json.RawMessage `json:"custom_fields"`
+}
+
+// The flags in the product's cf_kw_product_type custom field, eg FOIL,
+// NON_FOIL, BUNDLE or CHAOS_VAULT; none when it has no custom fields
+func (p ScalefastProduct) productTypes() []string {
+	var fields struct {
+		ProductType []string `json:"cf_kw_product_type"`
+	}
+	if json.Unmarshal(p.CustomFields, &fields) != nil {
+		return nil
+	}
+	return fields.ProductType
+}
+
+// Whether the product is Chaos Vault goods rather than a drop of cards:
+// every Chaos Vault drop of cards is flagged FOIL or NON_FOIL, while a hat,
+// a deckbox or another game's booster box is flagged with neither
+func (p ScalefastProduct) isMerch() bool {
+	types := p.productTypes()
+	return slices.Contains(types, "CHAOS_VAULT") &&
+		!slices.Contains(types, "FOIL") && !slices.Contains(types, "NON_FOIL")
 }
 
 func (p ScalefastProduct) title() string {
