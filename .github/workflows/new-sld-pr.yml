@@ -21,6 +21,8 @@ jobs:
     # A daily run takes 1-2 minutes and a full catalog crawl should take
     # under an hour; the 6-hour default only burns runner time when stalled
     timeout-minutes: 90
+    outputs:
+      failures: ${{ steps.parse.outputs.failures }}
     steps:
       - name: Checkout sldownloader repo
         uses: actions/checkout@v7
@@ -81,6 +83,11 @@ jobs:
               cat "$RUNNER_TEMP/failures.md"
             } >> "$GITHUB_STEP_SUMMARY"
           fi
+          {
+            echo "failures<<EOF_FAILURES"
+            cat "$RUNNER_TEMP/failures.md"
+            echo "EOF_FAILURES"
+          } >> "$GITHUB_OUTPUT"
 
           # Non-zero only when nothing was produced because something went wrong
           exit "$status"
@@ -172,6 +179,78 @@ jobs:
           gh variable set "$VAR_NAME" --body "$NEXT"
 
           echo "Set $VAR_NAME=$NEXT"
+
+  # A failed scheduled sync posts to Discord, once per run while it keeps
+  # failing; the first good run after a failed one posts that it recovered
+  alert:
+    needs: sync
+    if: always() && needs.sync.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      WEBHOOK: ${{ secrets.DISCORD_WEBHOOK_URL }}
+      EVENT: ${{ github.event_name }}
+      REF: ${{ github.ref }}
+      RESULT: ${{ needs.sync.result }}
+      FAILURES: ${{ needs.sync.outputs.failures }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Post to Discord
+        run: |
+          if [ "$RESULT" = "success" ];
+          then
+            if [ "$REF" != "refs/heads/master" ];
+            then
+              exit 0
+            fi
+            # Recovered only when the last failure was posted: walk back
+            # through master's sync jobs, skipping failed manual runs, which
+            # post nothing, until a good sync or a posted failure
+            posted=""
+            for run in $(gh run list --workflow new-sld-pr.yml --branch master --status completed \
+              --limit 20 --json databaseId,event --jq '.[] | "\(.databaseId):\(.event)"');
+            do
+              sync=$(gh run view "${run%%:*}" --json jobs --jq '.jobs[] | select(.name == "sync") | .conclusion')
+              if [ "$sync" = "success" ];
+              then
+                break
+              fi
+              if [ "${run#*:}" = "schedule" ] && { [ "$sync" = "failure" ] || [ "$sync" = "cancelled" ]; };
+              then
+                posted=yes
+                break
+              fi
+            done
+            if [ -z "$posted" ];
+            then
+              exit 0
+            fi
+            message="Daily Secret Lair Sync recovered: $RUN_URL"
+          elif [ "$EVENT" = "schedule" ];
+          then
+            message="Daily Secret Lair Sync ended in \`$RESULT\`: $RUN_URL"
+            if [ -n "$FAILURES" ];
+            then
+              # Discord caps a message at 2000 characters
+              message=$(printf '%s\n```\n%s\n```' "$message" "${FAILURES:0:1700}")
+            fi
+          else
+            # Whoever starts a manual run is already watching it
+            exit 0
+          fi
+
+          if [ -z "$WEBHOOK" ];
+          then
+            echo "::error::DISCORD_WEBHOOK_URL is not set, nothing was posted"
+            exit 1
+          fi
+          # Product titles are scraped text: never let them ping anyone
+          jq -n --arg content "$message" '{content: $content, allowed_mentions: {parse: []}}' |
+            curl -fsS -H "Content-Type: application/json" --data-binary @- "$WEBHOOK"
 
   workflow-keepalive:
     if: github.event_name == 'schedule'
