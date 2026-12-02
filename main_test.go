@@ -1095,7 +1095,7 @@ func TestScrapeProduct(t *testing.T) {
 	defer server.Close()
 
 	// No editions and no gallery: nothing reaches Scryfall
-	cardSet, err := scrapeProduct(context.Background(), nil, testNames, server.URL+"/us/product/1254382", false)
+	cardSet, err := scrapeProduct(context.Background(), nil, nil, testNames, server.URL+"/us/product/1254382", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1111,12 +1111,12 @@ func TestScrapeProduct(t *testing.T) {
 		t.Errorf("scrapeProduct() = %+v, want %+v", *cardSet, want)
 	}
 
-	if _, err := scrapeProduct(context.Background(), nil, testNames, server.URL+"/us/product/1254424", false); err == nil || err.Error() != "no cards found" {
+	if _, err := scrapeProduct(context.Background(), nil, nil, testNames, server.URL+"/us/product/1254424", false); err == nil || err.Error() != "no cards found" {
 		t.Errorf("expected no cards found, got %v", err)
 	}
 
 	// A page without the title the scraper expects has changed its markup
-	if _, err := scrapeProduct(context.Background(), nil, testNames, server.URL+"/redesigned", false); err == nil || err.Error() != "no product title found" {
+	if _, err := scrapeProduct(context.Background(), nil, nil, testNames, server.URL+"/redesigned", false); err == nil || err.Error() != "no product title found" {
 		t.Errorf("expected no product title found, got %v", err)
 	}
 }
@@ -1239,13 +1239,87 @@ func TestKnownProducts(t *testing.T) {
 	}
 }
 
+// A catalog of pages of products, each product given as "id title", that
+// records the offsets it was asked for; total is what every page reports
+type fakeCatalog struct {
+	pages   [][]string
+	total   int
+	offsets []int
+}
+
+func (c *fakeCatalog) products(_ context.Context, offset int) (*ScalefastResponse, error) {
+	c.offsets = append(c.offsets, offset)
+	resp := &ScalefastResponse{Total: c.total}
+	if page := offset / maxItemsInResp; page < len(c.pages) {
+		for _, product := range c.pages[page] {
+			id, title, _ := strings.Cut(product, " ")
+			p := ScalefastProduct{ProductID: id}
+			p.Descriptions = append(p.Descriptions, struct {
+				Lang  string `json:"lang"`
+				Title string `json:"title"`
+			}{"en", title})
+			resp.Products = append(resp.Products, p)
+		}
+	}
+	return resp, nil
+}
+
+func TestCrawl(t *testing.T) {
+	t.Chdir(t.TempDir())
+	first := []string{"1 Lofi Girl", "2 Warp Core Foil Bundle", "3 Already Upstream"}
+	for len(first) < maxItemsInResp {
+		first = append(first, fmt.Sprintf("%d Filler Bundle", 100+len(first)))
+	}
+	catalog := &fakeCatalog{
+		pages: [][]string{first, {"4 Broken Page", "5 Beam Me Up"}},
+		total: maxItemsInResp + 2,
+	}
+	scrape := func(_ context.Context, link string) (*CardSet, error) {
+		if strings.HasSuffix(link, "/4") {
+			return nil, errors.New("no cards found")
+		}
+		id := link[strings.LastIndex(link, "/")+1:]
+		return &CardSet{Title: "Deck " + id, Filename: "Deck " + id, Cards: []CardData{{Name: "Sol Ring", Count: 1}}}, nil
+	}
+
+	report := crawl(context.Background(), catalog.products, scrape, map[string]bool{"3": true}, 0)
+
+	// The catalog's total ends the crawl without asking for an empty page
+	if !slices.Equal(catalog.offsets, []int{0, maxItemsInResp}) {
+		t.Errorf("catalog offsets = %v, want [0 %d]", catalog.offsets, maxItemsInResp)
+	}
+	if report.products != maxItemsInResp+2 || report.written != 2 || report.known != 1 {
+		t.Errorf("crawl() = %d products, %d written, %d known, want %d, 2, 1",
+			report.products, report.written, report.known, maxItemsInResp+2)
+	}
+	want := []string{"Broken Page (" + productURL + "4), page 1: no cards found"}
+	if !slices.Equal(report.failures, want) || report.nextPage != 1 {
+		t.Errorf("crawl() failures %q, next page %d, want %q, 1", report.failures, report.nextPage, want)
+	}
+	for _, name := range []string{"Deck 1.txt", "Deck 5.txt"} {
+		if _, err := os.Stat(name); err != nil {
+			t.Errorf("decklist %s: %v", name, err)
+		}
+	}
+}
+
+func TestCrawlEndsWithoutTotal(t *testing.T) {
+	// With no total to go by, the first empty page ends the crawl
+	catalog := &fakeCatalog{pages: [][]string{{"2 Warp Core Foil Bundle"}}}
+	report := crawl(context.Background(), catalog.products, nil, nil, 0)
+	if !slices.Equal(catalog.offsets, []int{0, maxItemsInResp}) || report.nextPage != 0 || report.failed() {
+		t.Errorf("crawl() offsets %v, next page %d, failed %v, want [0 %d], 0, false",
+			catalog.offsets, report.nextPage, report.failed(), maxItemsInResp)
+	}
+}
+
 func TestCrawlInterrupted(t *testing.T) {
 	// Cancelled before it starts, as by Ctrl-C: nothing is fetched, and
 	// the next crawl resumes on the page this one stopped at
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	report := crawl(ctx, nil, nil, nil, 20, false)
+	report := crawl(ctx, nil, nil, nil, 20)
 	want := []string{"interrupted: context canceled"}
 	if !slices.Equal(report.failures, want) || report.written != 0 || report.nextPage != 20 {
 		t.Errorf("crawl() = %+v, want failures %q, nothing written, next page 20", report, want)

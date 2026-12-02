@@ -107,6 +107,7 @@ crawl(pageOpt):
       scrape & dump productURL + product.ProductID (§5, §6)
         on error: record a failure for this product, continue
         on success: count one decklist written
+    if resp.Total > 0 and (page+1) * 50 >= resp.Total: STOP  # last page
   nextPage = lastPage (pageOpt if no page had products),
              lowered to the page of the first failure
 
@@ -123,10 +124,16 @@ the next product with `FAILED interrupted: context canceled`, so
 `NEXT_PAGE` resumes on that page. A second signal kills the process
 outright. Explicit-URL mode stops at the next URL and exits `1`.
 
-The loop lives in `crawl`. Where the next run starts is decided by
-`crawlReport.resumePage`, a pure function of the start page, the last page
-with products and the failures recorded, unit tested without the
-network.
+The loop lives in `crawl`, which takes the catalog fetch (`catalogFunc`,
+`getProducts` in a real run) and the scrape-and-number step (`scrapeFunc`,
+`scrapeProduct` with the run's Scryfall editions and card names) as
+parameters, so tests drive it with a fake catalog and fake products. The
+catalog's `total` ends the crawl on its last page without fetching an
+empty one, and keeps a catalog whose pages never run dry from looping;
+with no `total` (`0`), the first empty page ends it. Where the next run
+starts is decided by `crawlReport.resumePage`, a pure function of the
+start page, the last page with products and the failures recorded, unit
+tested without the network.
 
 `product.ReleaseDate` (an RFC3339 timestamp in the Scalefast response) is
 formatted as `YYYY-MM-DD` and passed through as the `// DATE:` line in the
@@ -236,8 +243,9 @@ mode. `scrapeProduct` runs each step below through its own function:
 `fetchProductPage` (§5.1), `parseCardList` (§5.2), `matchEdition` (§5.3),
 `sortCardsByNumber` (§5.4), `ocrNumbers` (§5.5, with `galleryFoldMode`) and
 `backfillNumbers` (§5.6). `matchEdition`, `ocrNumbers` and
-`backfillNumbers` take the Scryfall search as a parameter (`searchFunc`);
-`scrapeProduct` passes `search` (§9.3), and tests pass canned results.
+`backfillNumbers` take the Scryfall search as a parameter (`searchFunc`),
+and so does `scrapeProduct` itself: a run passes `search` (§9.3), and
+tests pass canned results.
 
 ### 5.1 Fetch and title extraction
 
