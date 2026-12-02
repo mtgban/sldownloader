@@ -441,18 +441,15 @@ var replacerStrings = []string{
 	// Compatibility layer
 	" Is in ", " is in ",
 	" is In ", " is in ",
-	"Regular", "",
-	"DD ", "",
 	"Secret Lair x ", "",
 	"(English)", "",
-	"English", "",
-	" EN", "",
-	// Spaces (need to be at the end to capture as much as possible)
-	"   ", " ",
-	"  ", " ",
 }
 
 var replacer = strings.NewReplacer(replacerStrings...)
+
+// Words cut from titles, on word boundaries only, so that eg "DD" does not
+// eat into "ODD" or "EN" into "ENDLESS"
+var titleWordRegexp = regexp.MustCompile(`\b(?:Regular|DD|English|EN)\b`)
 
 // Generate two strings representing the deck name
 // The first output is a compatible, file-system safe string to be used as a filename
@@ -479,6 +476,9 @@ func cleanTitle(title string) (string, string) {
 
 	// Clean up!
 	title = replacer.Replace(title)
+	title = titleWordRegexp.ReplaceAllString(title, "")
+	// Every cut above may leave a double space behind
+	title = strings.Join(strings.Fields(title), " ")
 
 	// "Secret Lair High" needs to stay
 	if !strings.Contains(title, "High") {
