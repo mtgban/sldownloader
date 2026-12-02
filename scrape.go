@@ -18,8 +18,10 @@ const (
 	cardListSelector = `div[class="force-overflow"] ul li`
 	// The gallery heading, ending in the image count, eg "Gallery (10)"
 	galleryTitleSelector = `h2[class="pdp_title"]`
-	// Links to the full-size gallery images, in card order
-	galleryImageSelector = `figure a`
+	// Links to the full-size card images, in card order, in the card image
+	// gallery only: the product slider above it, repeated for desktop,
+	// thumbnails and mobile, links to its YouTube videos with figures too
+	galleryImageSelector = `.cards_carousel figure a`
 )
 
 // The Scryfall card search, which tests replace with canned results
