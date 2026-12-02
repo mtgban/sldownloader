@@ -932,6 +932,30 @@ func TestParseCardList(t *testing.T) {
 	}
 }
 
+func TestGalleryImageSelector(t *testing.T) {
+	// The product slider's videos come first, the card images after them
+	doc := testDocument(t, `
+		<div class="boxshot slider-for"><div class="video-item slide"><figure><a href="https://www.youtube.com/embed/SJQY1lwYxco"></a></figure></div></div>
+		<div class="slider-nav"><div class="video-item slide"><figure><a href="https://www.youtube.com/embed/SJQY1lwYxco"></a></figure></div></div>
+		<h2 class="pdp_title">Card Image Gallery (2)</h2>
+		<div class="slides cards_carousel content-visibility-auto">
+			<figure><a href="https://cdn-prod.scalefast.com/public/assets/user/10751401/sample/b59bc00a.png"></a></figure>
+			<figure><a href="https://cdn-prod.scalefast.com/public/assets/user/10751401/sample/2dd4a12a.png"></a></figure>
+		</div>`)
+	var links []string
+	doc.Find(galleryImageSelector).Each(func(_ int, s *goquery.Selection) {
+		href, _ := s.Attr("href")
+		links = append(links, href)
+	})
+	want := []string{
+		"https://cdn-prod.scalefast.com/public/assets/user/10751401/sample/b59bc00a.png",
+		"https://cdn-prod.scalefast.com/public/assets/user/10751401/sample/2dd4a12a.png",
+	}
+	if !slices.Equal(links, want) {
+		t.Errorf("gallery links = %q, want %q", links, want)
+	}
+}
+
 func TestGalleryFoldMode(t *testing.T) {
 	tests := []struct {
 		title     string

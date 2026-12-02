@@ -392,7 +392,13 @@ edition match was found, §5.3).
    fold: an image beyond one per card is a product shot. Of 283 recent
    galleries, 30 have more images than cards without folding, while each
    of the 4 that fold counts exactly twice its cards.
-2. Iterate every `figure a` element (`galleryImageSelector`, index
+2. Iterate every `.cards_carousel figure a` element
+   (`galleryImageSelector`): the card image gallery's links, one per
+   image, in card order. Every `figure a` on the page would also match
+   the product slider above it, which repeats its YouTube video links
+   three times (desktop, thumbnails, mobile) ahead of the card images; on
+   26 of 283 recent product pages that put up to 21 video links first, and
+   a page with no card gallery offers only videos. For each (index
    `i`, stops entirely — not just skips — if `i >= len(cards)` after
    fold-mode halving, logging `"Found more images than loaded cards..."`):
    - If `cards[i]` already has a `Number`, skip (return `true`, continue).
