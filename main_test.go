@@ -537,8 +537,18 @@ func TestDumpCardsFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := formatCards(cardSet, "link", "2026-09-01"); string(data) != want {
+	want := formatCards(cardSet, "link", "2026-09-01")
+	if string(data) != want {
 		t.Errorf("file contents = %q, want %q", data, want)
+	}
+
+	// A second product of the same name never replaces the first
+	other := &CardSet{Title: cardSet.Title, Cards: []CardData{{Name: "Sol Ring", Count: 1}}}
+	if err := dumpCards(other, "other link", "", "Lofi Girl- Beats to Cast To"); !errors.Is(err, errDecklistExists) {
+		t.Errorf("dumpCards() over an existing decklist = %v, want errDecklistExists", err)
+	}
+	if data, err := os.ReadFile("Lofi Girl- Beats to Cast To.txt"); err != nil || string(data) != want {
+		t.Errorf("file contents after a refused write = %q (%v), want %q", data, err, want)
 	}
 }
 
@@ -570,6 +580,30 @@ func TestCrawlReport(t *testing.T) {
 		if page := report.resumePage(tt.start, tt.lastPage); page != tt.resumePage {
 			t.Errorf("%s: resumePage() = %d, want %d", tt.name, page, tt.resumePage)
 		}
+	}
+}
+
+func TestCrawlReportFailForGood(t *testing.T) {
+	// A name already taken fails the same way on every crawl, so it is
+	// listed but never holds the next crawl back on its page
+	var report crawlReport
+	report.failForGood(18, "Prints Charming: a decklist with that name is already there")
+	report.fail(20, "boom")
+	report.failForGood(19, "The Evil Dead: a decklist with that name is already there")
+	if page := report.resumePage(18, 21); page != 20 {
+		t.Errorf("resumePage() = %d, want 20, the first page worth retrying", page)
+	}
+	if len(report.failures) != 3 {
+		t.Errorf("failures = %q, want all three listed", report.failures)
+	}
+
+	var only crawlReport
+	only.failForGood(18, "taken")
+	if page := only.resumePage(18, 21); page != 21 {
+		t.Errorf("resumePage() with nothing to retry = %d, want 21", page)
+	}
+	if !only.failed() {
+		t.Error("failed() = false for a crawl whose only product failed")
 	}
 }
 

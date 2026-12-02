@@ -179,8 +179,10 @@ already has are not scraped again (§4.3), and the workflow opens a PR only
 for the files that are new to the upstream checkout (git untracked-file
 detection). If a product or catalog page
 failed on an earlier page, `NEXT_PAGE` is that page instead, so the next
-run retries it. A run that got no products at all prints the page it
-started from.
+run retries it. A product whose decklist name is already taken (§6.2) is
+listed as `FAILED` too but never moves `NEXT_PAGE` back, since it would
+fail the same way on every run (`failForGood`). A run that got no products
+at all prints the page it started from.
 
 The exit code (§7) is `0` whenever at least one decklist was written or
 already there (§4.3), even if other products failed — the run is still useful, and its failures are
@@ -435,7 +437,8 @@ unnumbered (§6.1).
   full decklist text above is written to **stdout**. No file is created.
 - **Catalog-crawl mode**: `dumpCards` is called with `cardSet.Filename`
   (derived in §8.4/cleanTitle) as the filename; the tool creates
-  `<filename>.txt` via `os.Create` **in the current working directory** —
+  `<filename>.txt` **in the current working directory**, and never
+  overwrites one already there —
   there is no `-o`/`--output-dir` flag. The daily workflow relies on this
   by setting `working-directory:` to the target path inside the cloned
   upstream repository before invoking the tool. After a successful file write, `log.Printf("Created '%s' (%s)", ...)`
@@ -443,6 +446,14 @@ unnumbered (§6.1).
   §4.2). If writing or closing the file fails, the partial file is removed
   and the error returned, so a truncated decklist is never left behind for
   the workflow to commit.
+- A file of that name already there, from upstream or written earlier in
+  the same crawl, fails the product with `errDecklistExists` ("a decklist
+  with that name is already there") and leaves the file untouched. It is
+  either the same product listed again under another ID (a relisting, or
+  an older decklist with no `SOURCE` line, which `knownProducts` cannot
+  match), or a different product whose name collides, which needs a look.
+  Either way it shows up as a `FAILED` line instead of the workflow's
+  `git checkout -f` quietly discarding the overwrite.
 
 ---
 
