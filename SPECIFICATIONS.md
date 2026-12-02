@@ -84,7 +84,13 @@ for the whole run:
   in full before each retry;
 - any status outside 2xx is an error (`GET <url>: 404 Not Found`), so an
   error page is never parsed as a product page or catalog;
-- it logs every request and retry to stderr (`[DEBUG] GET ...`).
+- it logs to stderr only retries: the status that will be retried
+  (`GET <url>: 503 Service Unavailable`), then the retry itself
+  (`Retrying GET <url> (attempt 2)`). A successful request logs nothing,
+  and a status that is not retried, such as a 404, is reported once,
+  through the error above. The status of a last, failed attempt is
+  logged as well, since the library's `giving up after N attempt(s)`
+  error does not include it.
 
 ---
 
