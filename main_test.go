@@ -1293,9 +1293,10 @@ func TestKnownProducts(t *testing.T) {
 	}
 }
 
-// A catalog of pages of products, each product given as "id title" or
-// "id title|FLAG,FLAG" with its cf_kw_product_type flags, that records the
-// offsets it was asked for; total is what every page reports
+// A catalog of pages of products, each product given as "id title",
+// "id title|FLAG,FLAG" with its cf_kw_product_type flags, or
+// "id title|FLAGS|category", that records the offsets it was asked for;
+// total is what every page reports
 type fakeCatalog struct {
 	pages   [][]string
 	total   int
@@ -1309,7 +1310,11 @@ func (c *fakeCatalog) products(_ context.Context, offset int) (*ScalefastRespons
 		for _, product := range c.pages[page] {
 			id, title, _ := strings.Cut(product, " ")
 			title, flags, _ := strings.Cut(title, "|")
+			flags, category, _ := strings.Cut(flags, "|")
 			p := ScalefastProduct{ProductID: id, CustomFields: json.RawMessage(`[]`)}
+			if category != "" {
+				p.Categories = []ScalefastCategory{{CategoryName: category}}
+			}
 			if flags != "" {
 				p.CustomFields = json.RawMessage(`{"cf_kw_product_type":["` +
 					strings.ReplaceAll(flags, ",", `","`) + `"]}`)
@@ -1331,8 +1336,13 @@ func TestCrawl(t *testing.T) {
 		first = append(first, fmt.Sprintf("%d Filler Bundle", 100+len(first)))
 	}
 	catalog := &fakeCatalog{
-		pages: [][]string{first, {"4 Broken Page", "5 Beam Me Up|NON_FOIL,CHAOS_VAULT", "6 Magic Dragon Hat|CHAOS_VAULT,LOW_STOCK"}},
-		total: maxItemsInResp + 3,
+		pages: [][]string{first, {
+			"4 Broken Page",
+			"5 Beam Me Up|NON_FOIL,CHAOS_VAULT|bu-SL. Chaos Vault: Beam Me Up",
+			"6 Magic Dragon Hat|CHAOS_VAULT,LOW_STOCK",
+			"7 Heroes of Faerun||bu- D&D. Atlas",
+		}},
+		total: maxItemsInResp + 4,
 	}
 	scrape := func(_ context.Context, link string) (*CardSet, error) {
 		if strings.HasSuffix(link, "/4") {
@@ -1348,13 +1358,16 @@ func TestCrawl(t *testing.T) {
 	if !slices.Equal(catalog.offsets, []int{0, maxItemsInResp}) {
 		t.Errorf("catalog offsets = %v, want [0 %d]", catalog.offsets, maxItemsInResp)
 	}
-	// The hat is Chaos Vault goods, never scraped; Beam Me Up is a drop
-	if report.products != maxItemsInResp+3 || report.written != 2 || report.known != 1 {
+	// The hat is Chaos Vault goods and Heroes of Faerun a D&D book, neither
+	// ever scraped; Beam Me Up is a drop
+	if report.products != maxItemsInResp+4 || report.written != 2 || report.known != 1 {
 		t.Errorf("crawl() = %d products, %d written, %d known, want %d, 2, 1",
-			report.products, report.written, report.known, maxItemsInResp+3)
+			report.products, report.written, report.known, maxItemsInResp+4)
 	}
-	if _, err := os.Stat("Deck 6.txt"); err == nil {
-		t.Error("a decklist was written for Chaos Vault goods")
+	for _, name := range []string{"Deck 6.txt", "Deck 7.txt"} {
+		if _, err := os.Stat(name); err == nil {
+			t.Errorf("decklist %s written for a product that is not Magic cards", name)
+		}
 	}
 	want := []string{"Broken Page (" + productURL + "4), page 1: no cards found"}
 	if !slices.Equal(report.failures, want) || report.nextPage != 1 {
@@ -1383,6 +1396,25 @@ func TestScalefastProductIsMerch(t *testing.T) {
 	for _, p := range resp.Products {
 		if got := p.isMerch(); got != want[p.ProductID] {
 			t.Errorf("product %s (%v): isMerch() = %v, want %v", p.ProductID, p.productTypes(), got, want[p.ProductID])
+		}
+	}
+}
+
+func TestScalefastProductIsDungeonsAndDragons(t *testing.T) {
+	page := `{"total": 4, "products": [
+		{"productID": "1246485", "categories": [{"categoryID": "91662", "categoryName": "bu- D&D. Atlas"}]},
+		{"productID": "1245197", "categories": [{"categoryID": "91500", "categoryName": "bu- D&D Nikola"}]},
+		{"productID": "1250033", "categories": [{"categoryID": "91901", "categoryName": "bu-SL. Chaos Vault: Brain Dead"}]},
+		{"productID": "634210"}
+	]}`
+	var resp ScalefastResponse
+	if err := json.Unmarshal([]byte(page), &resp); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]bool{"1246485": true, "1245197": true, "1250033": false, "634210": false}
+	for _, p := range resp.Products {
+		if got := p.isDungeonsAndDragons(); got != want[p.ProductID] {
+			t.Errorf("product %s (%v): isDungeonsAndDragons() = %v, want %v", p.ProductID, p.Categories, got, want[p.ProductID])
 		}
 	}
 }
