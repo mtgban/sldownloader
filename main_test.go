@@ -1073,6 +1073,15 @@ func TestBackfillNumbers(t *testing.T) {
 		t.Errorf("expected the Scryfall error, got %v", err)
 	}
 
+	// A double-faced card's number anchors the guesses by its digits
+	cards = []CardData{{Name: "Paul Atreides, Ducal Heir", Number: "2912a"}, {Name: "Reverend Mother Jessica"}}
+	search = fakeSearch{results: map[string][]CardData{
+		"Reverend Mother Jessica cn:2913": {{Name: "Reverend Mother Jessica", Number: "2913"}},
+	}}
+	if err := backfillNumbers(context.Background(), search.search, cards, make([]error, 2)); err != nil || cards[1].Number != "2913" {
+		t.Errorf("backfillNumbers() from 2912a = %+v, %v, want Reverend Mother Jessica numbered 2913", cards, err)
+	}
+
 	// With no number to anchor a guess on, nothing is searched
 	cards = []CardData{{Name: "Silence"}, {Name: "Sol Ring"}}
 	search = fakeSearch{}
