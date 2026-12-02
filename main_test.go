@@ -417,6 +417,15 @@ func TestCleanTitle(t *testing.T) {
 		{"Secret\u00a0Lair x Lofi Girl: Beats to Cast To\u00a0Foil Edition", "Lofi Girl- Beats to Cast To Foil Edition", "Lofi Girl: Beats to Cast To Foil Edition"},
 		// Narrow no-break space, previously handled by the replacer itself
 		{"Secret\u202fLair x Cosmic Chill by Robin Eisenberg", "Cosmic Chill by Robin Eisenberg", "Cosmic Chill by Robin Eisenberg"},
+		// Tag words go, with the spaces around them
+		{"Secret Lair x Lofi Girl Regular (English)", "Lofi Girl", "Lofi Girl"},
+		{"Secret Lair x DD Party Time EN", "Party Time", "Party Time"},
+		// Never inside a longer word
+		{"Secret Lair x Dungeons & Dragons: ODD Adventures", "Dungeons & Dragons- ODD Adventures", "Dungeons & Dragons: ODD Adventures"},
+		{"Secret Lair x Night Shift: ENDLESS English", "Night Shift- ENDLESS", "Night Shift: ENDLESS"},
+		{"Secret Lair x Irregular Englishmen", "Irregular Englishmen", "Irregular Englishmen"},
+		// A removed slash leaves a single space
+		{"Secret Lair x Fallout: Vault Boy / Pip-Boy", "Fallout- Vault Boy Pip-Boy", "Fallout: Vault Boy Pip-Boy"},
 	}
 
 	for _, tt := range tests {

@@ -603,7 +603,11 @@ line in the output file, colons preserved). Steps, in order:
    of the fundraiser-campaign framing while preserving the finish suffix.)
 3. Strip pricing: split on `" $"`, keep the first segment.
 4. Apply the package-level `replacer` (a `strings.NewReplacer` over the
-   pairs in `replacerStrings`, §8.4.1) in a single pass.
+   pairs in `replacerStrings`, §8.4.1) in a single pass, then remove the
+   words `Regular`, `DD`, `English` and `EN` on word boundaries only
+   (`titleWordRegexp`), so that they never cut into a longer word such as
+   "ODD" or "ENDLESS", and collapse every run of spaces either step left
+   behind into one, trimming both ends.
 5. Unless the title (post-replacer) contains `"High"`, strip the first
    occurrence of the literal prefix `"Secret Lair "` (note the trailing
    space, and the absence of "x " here — the `"Secret Lair x "` case was
@@ -627,10 +631,7 @@ line in the output file, colons preserved). Steps, in order:
 < → (removed)     > → (removed)   / → (removed)       \ → (removed)
 * → (removed)     " - " → " "
 " Is in " → " is in "             " is In " → " is in "
-Regular → (removed)               "DD " → (removed)
-"Secret Lair x " → (removed)
-"(English)" → (removed)           English → (removed)  " EN" → (removed)
-"   " → " "       "  " → " "     (collapse runs of spaces, applied last)
+"Secret Lair x " → (removed)      "(English)" → (removed)
 ```
 
 ### 8.5 `matchCardNumbers(cards, results []CardData)` and canonical names
