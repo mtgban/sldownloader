@@ -117,6 +117,7 @@ func TestProcessLineMerge(t *testing.T) {
 		"1x Sol Ring",
 		"2x Sol Ring",
 		"1x Foil Sol Ring",
+		"1x Sol Ring Token",
 	} {
 		cards, err = processLine(cards, line, testNames)
 		if err != nil {
@@ -124,14 +125,18 @@ func TestProcessLineMerge(t *testing.T) {
 		}
 	}
 
-	if len(cards) != 2 {
-		t.Fatalf("expected 2 entries (nonfoil and foil), got %d: %+v", len(cards), cards)
+	if len(cards) != 3 {
+		t.Fatalf("expected 3 entries (nonfoil, foil and token), got %d: %+v", len(cards), cards)
 	}
 	if cards[0].Foil || cards[0].Count != 3 {
 		t.Errorf("expected 3x nonfoil Sol Ring, got %+v", cards[0])
 	}
 	if !cards[1].Foil || cards[1].Count != 1 {
 		t.Errorf("expected 1x foil Sol Ring, got %+v", cards[1])
+	}
+	// A token of the same name is its own line, never merged into the card
+	if want := (CardData{Name: "Sol Ring", Token: true, Count: 1}); cards[2] != want {
+		t.Errorf("expected %+v, got %+v", want, cards[2])
 	}
 }
 

@@ -779,7 +779,7 @@ does not lose prior progress).
   Count=3). This branch **always appends** — it does not consult or merge
   with any existing entry, even across repeated calls with the same name.
 - Otherwise, the existing `cards` slice is scanned for an entry with the
-  same `Name`, `Foil`, and `Etched` (not `Token`) as the new card; if
+  same `Name`, `Foil`, `Etched` and `Token` as the new card; if
   found, its `Count` is incremented by `num` instead of a new entry being
   appended.
 
