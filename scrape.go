@@ -16,18 +16,15 @@ const (
 	productTitleSelector = `h1[class="product-title"]`
 	// One card line per bullet point, eg "1x Sol Ring"
 	cardListSelector = `div[class="force-overflow"] ul li`
-	// The gallery heading, ending in the image count, eg "Gallery (10)"
-	galleryTitleSelector = `h2[class="pdp_title"]`
-	// Links to the full-size card images, in card order, in the card image
-	// gallery only: the product slider above it, repeated for desktop,
-	// thumbnails and mobile, links to its YouTube videos with figures too
-	galleryImageSelector = `.cards_carousel figure a`
 )
 
 // The Scryfall card search, which tests replace with canned results
 type searchFunc func(ctx context.Context, query string) ([]CardData, error)
 
-func scrapeProduct(ctx context.Context, search searchFunc, headers []scryfallHeader, names *cardNames, link string, doOCR bool) (*CardSet, error) {
+// Scrape one product page and number its cards: from the Scryfall edition
+// that matches its title, otherwise card by card from each one's only Secret
+// Lair printing not in taken, then by backfill
+func scrapeProduct(ctx context.Context, search searchFunc, headers []scryfallHeader, names *cardNames, taken map[string]bool, link string) (*CardSet, error) {
 	doc, err := fetchProductPage(ctx, link)
 	if err != nil {
 		return nil, err
@@ -52,9 +49,6 @@ func scrapeProduct(ctx context.Context, search searchFunc, headers []scryfallHea
 		return nil, err
 	}
 	cards = match.cards
-	if !match.matched {
-		doOCR = true
-	}
 
 	sortCardsByNumber(cards)
 
@@ -67,10 +61,7 @@ func scrapeProduct(ctx context.Context, search searchFunc, headers []scryfallHea
 		for i := range rejected {
 			rejected[i] = match.rejected
 		}
-	}
-
-	if doOCR {
-		if err := ocrNumbers(ctx, search, doc, cards, rejected); err != nil {
+		if err := lookupNumbers(ctx, search, cards, rejected, taken); err != nil {
 			return nil, err
 		}
 	}

@@ -13,7 +13,7 @@ domain gotchas, and workflow rules. For **what the tool does**, see
 `sldownloader` is a single-binary Go CLI (package `main`, one file per stage
 of the pipeline, §3) that scrapes Secret Lair Drop product pages from
 `secretlair.wizards.com`, extracts card names and collector numbers using a
-combination of HTML scraping, Scryfall lookups, OCR, and hand-tuned string
+combination of HTML scraping, Scryfall lookups, and hand-tuned string
 heuristics, and writes out `.txt` decklist files formatted for
 [taw/magic-preconstructed-decks](https://github.com/taw/magic-preconstructed-decks).
 
@@ -28,32 +28,8 @@ single-maintainer repo. Read it in full before making non-trivial changes.
 
 ## 2. Build, test, and run
 
-### The one non-obvious thing: CGO and Tesseract
-
-OCR support comes from [gosseract](https://github.com/otiai10/gosseract), which
-is a cgo wrapper around Tesseract/Leptonica. **`go build`, `go vet`, and `go test`
-all require the Tesseract and Leptonica C headers to be installed**, or the
-build fails with something like:
-
-```
-tessbridge.cpp:5:10: fatal error: 'leptonica/allheaders.h' file not found
-```
-
-Install the libraries first:
-
-```bash
-# Debian/Ubuntu (this is what CI does)
-sudo apt-get install -y tesseract-ocr libleptonica-dev libtesseract-dev
-
-# macOS
-brew install tesseract leptonica
-```
-
-On Debian/Ubuntu the headers land on the default include path and nothing
-further is needed. **On macOS (Homebrew), the headers live under the Homebrew
-prefix and are not on the default cgo search path**; the Makefile sets
-`CGO_CPPFLAGS`/`CGO_LDFLAGS` from `brew --prefix`, and finds `go` and `brew`
-by full path when `/opt/homebrew/bin` is not on `PATH`.
+It is plain Go: no C libraries, no cgo flags. The Makefile finds `go` by
+full path when `/opt/homebrew/bin` is not on `PATH`.
 
 ### Commands
 
@@ -65,16 +41,7 @@ make lint    # gofmt -s, revive, staticcheck, govulncheck, at the versions CI pi
 make check   # all four: the gate before every PR (§8)
 ```
 
-Calling `go` directly works too, but on macOS only with the two flags
-exported first:
-
-```bash
-export CGO_CPPFLAGS="-I$(brew --prefix)/include"
-export CGO_LDFLAGS="-L$(brew --prefix)/lib"
-```
-
-Without them `go build` fails with the missing-header error above. Run
-revive and staticcheck at the pinned versions (`make lint` does) rather
+Calling `go` directly works too. Run revive and staticcheck at the pinned versions (`make lint` does) rather
 than a locally installed binary: a build made with a Go release older than
 the one in `go.mod` fails to type-check this module.
 
@@ -86,9 +53,6 @@ the one in `go.mod` fails to type-check this module.
 
 # Catalog crawl, starting from page 0 (the very beginning)
 ./sldownloader -page 0
-
-# Force OCR even when the Scryfall edition match succeeds
-./sldownloader -ocr https://secretlair.wizards.com/us/product/<id>
 
 # Which commit this binary was built from
 ./sldownloader -version
@@ -105,17 +69,16 @@ due to network I/O and the Scryfall rate limiter (2 searches/s, see §4.4).
 
 | File | Contents |
 |---|---|
-| [Makefile](Makefile) | `build`, `vet`, `test`, `lint` and `check`, with the macOS cgo flags set (§2). |
+| [Makefile](Makefile) | `build`, `vet`, `test`, `lint` and `check` (§2). |
 | [main.go](main.go) | The CLI: flags, the explicit-URL and catalog-crawl modes, the stdout report (`run`), and `-version` (`formatVersion`). |
-| [crawl.go](crawl.go) | The catalog crawl and its report (`crawl`, `crawlReport`, `getProducts` and the Scalefast types), the skip list (`isSkipped`), and `knownProducts`, which skips products whose decklist is already upstream under any file name. |
-| [scrape.go](scrape.go) | One product page: `scrapeProduct`, run as `fetchProductPage`, `parseCardList`, `matchEdition`, `ocrNumbers` and `backfillNumbers`, plus the page's CSS selectors (§4.5). |
-| [match.go](match.go) | Numbering the cards: edition matching (`matchEdition`, `closeEdition`, `foldTitle`), aligning names (`matchCardNumbers`, `canonicalName`, `normalizeCardName`, `inheritFinish`), sorting and backfill (`sortCardsByNumber`, `backfillNumbers`). |
+| [crawl.go](crawl.go) | The catalog crawl and its report (`crawl`, `crawlReport`, `getProducts` and the Scalefast types), the skip list (`isSkipped`), `knownProducts`, which skips products whose decklist is already upstream under any file name, and `decklistNumbers`, the collector numbers those decklists already use (§4.2). |
+| [scrape.go](scrape.go) | One product page: `scrapeProduct`, run as `fetchProductPage`, `parseCardList`, `matchEdition`, `lookupNumbers` and `backfillNumbers`, plus the page's CSS selectors (§4.5). |
+| [match.go](match.go) | Numbering the cards: edition matching (`matchEdition`, `closeEdition`, `foldTitle`), aligning names (`matchCardNumbers`, `canonicalName`, `normalizeCardName`, `inheritFinish`), numbering without an edition (`lookupNumbers`, §4.2), sorting and backfill (`sortCardsByNumber`, `backfillNumbers`). |
 | [clean.go](clean.go) | Name and title cleaning (`cleanLine`, `cardNames`, `nameTags`, `processLine`, `cleanTitle`, `replacerStrings`). |
-| [ocr.go](ocr.go) | OCR of the gallery images (`ocrNumbers`, `galleryFoldMode`, `getNumberFromLink`, `extractNumber`). |
 | [fetch.go](fetch.go) | The shared HTTP client for everything outside the Scryfall API (`httpGet`, `newRetryClient`, §4.4). |
 | [decklist.go](decklist.go) | The card types (`CardSet`, `CardData`) and file output (`formatCards`, `dumpCards`). |
 | [scryfall.go](scryfall.go) | The Scryfall integration: scraping `scryfall.com/sets/sld` for per-edition search headers (`loadScryfallHeaders`), the card-name catalog that protects real names from `cleanLine` (`loadCardNames`), the rate-limited shared client (`getScryfallClient`), and card search (`search`, `searchWithClient`, `searchURI`), which tells "no such card" apart from a Scryfall failure (`isScryfallError`). |
-| [main_test.go](main_test.go) | Table-driven tests for the string helpers (`cleanLine`, `cleanTitle`, `matchCardNumbers` and the rest), and offline tests of every pipeline step: `parseCardList`, `galleryFoldMode`, `parseEditionHeaders` and `scrapeProduct` on short hand-written HTML snippets (`scrapeProduct` and `httpGet` through a local `httptest` server), `matchEdition` and `backfillNumbers` against canned search results (`fakeSearch`), `searchWithClient` and `searchCache` against replayed Scryfall replies, `getNumberFromLink` on a blank image, and the crawl itself (`crawl` against a `fakeCatalog` and a fake scrape), its report and interruption. No product page is saved into the repo. |
+| [main_test.go](main_test.go) | Table-driven tests for the string helpers (`cleanLine`, `cleanTitle`, `matchCardNumbers` and the rest), and offline tests of every pipeline step: `parseCardList`, `parseEditionHeaders` and `scrapeProduct` on short hand-written HTML snippets (`scrapeProduct` and `httpGet` through a local `httptest` server), `matchEdition`, `lookupNumbers` and `backfillNumbers` against canned search results (`fakeSearch`), `searchWithClient` and `searchCache` against replayed Scryfall replies, and the crawl itself (`crawl` against a `fakeCatalog` and a fake scrape), its report and interruption. No product page is saved into the repo. |
 | [.github/workflows/new-sld-pr.yml](.github/workflows/new-sld-pr.yml) | The daily automation: build the tool, run it against a page range remembered in a GitHub Actions repo variable (`SLD_LAST_PAGE`), diff the output against a fork of `taw/magic-preconstructed-decks`, push a branch, open a PR upstream. A failed scheduled run posts to Discord through the `DISCORD_WEBHOOK_URL` secret, and the next good run posts that it recovered (SPECIFICATIONS.md §4.2). Runs no tests itself. |
 | [.github/workflows/test.yml](.github/workflows/test.yml) | Build, vet, gofmt -s, revive, staticcheck, govulncheck and `go test -race` on every pull request and every push to `master`. Kept separate from the daily sync workflow so that pull request code never runs in a job holding its tokens. |
 | [.github/dependabot.yml](.github/dependabot.yml) | Weekly grouped version-update PRs for Go modules and for GitHub Actions; the Test workflow gates them. |
@@ -150,24 +113,37 @@ isn't obvious; the history is full of one-line fixes for one specific drop.
    assign collector numbers.
 3. Sort by numeric collector number (stable, so unnumbered cards keep page
    order).
-4. If no edition matched (or with `-ocr`), OCR the product gallery images
-   (`getNumberFromLink` → `extractNumber`) for the cards still unnumbered,
-   each result **validated** against a live Scryfall search
-   (`name cn:<number>`) before being trusted.
+4. If no edition matched, look up each card by its exact name in the
+   Secret Lair set (`lookupNumbers`) and take the number of its only
+   printing there, unless a decklist already uses that number (§4.2).
 5. If cards are *still* missing a number, backfill by assuming contiguous
    collector numbers from the longest number found, again validating each
    guess against Scryfall.
 6. Write out a `.txt` file.
 
-### 4.2 Collector numbers are always 3+ digits for this domain
+### 4.2 Numbering without an edition trusts only a unique, unused printing
 
-`extractNumber` in ocr.go only accepts OCR'd digit strings longer than 2
-characters. **This is intentional, not a bug**: Secret Lair collector numbers
-in the `SLD` set are always 3 or more digits. Do not "fix" this to accept
-1–2 digit numbers — a prior review suggested it and the maintainer explicitly
-rejected the change for this reason. If you're ever asked to make this tool
-work against a *different* Secret Lair-adjacent set with short collector
-numbers, treat that as a genuinely new requirement to discuss, not a bug fix.
+When no Scryfall edition matches a product, `lookupNumbers` searches each
+card as `!"<name>" set:sld` and numbers it only when Scryfall has exactly
+one Secret Lair printing of it. A card printed in several drops stays
+unnumbered: nothing on the product page says which printing it is.
+
+The second condition is load-bearing: **the number must not already be in
+a decklist in the working directory** (`decklistNumbers`, read once per
+run). The products that reach this path are mostly new drops Scryfall has
+not listed yet, and for those a card's *older* Secret Lair printing is the
+only one Scryfall knows, so it looks unique and would hand the new drop an
+old drop's number. Upstream already has the old drop's decklist, so its
+number is taken and the card stays unnumbered instead, which the format
+allows. Do not drop that check to number more cards. A drop's foil and
+nonfoil twins share their numbers, and still both get them when written in
+the same run, since the set is read before the run starts.
+
+The guard cannot tell a drop's own decklist from another's: re-scraping a
+product that matches no edition from a directory that already holds its
+decklist, or its twin's, finds every one of its numbers taken and prints
+it unnumbered. Run such a re-scrape (`./sldownloader <url>`) from a
+directory without that drop's decklists, eg outside `data/sld/sld`.
 
 ### 4.3 Name-cleaning is a minefield of one-off fixes
 
@@ -207,7 +183,7 @@ already fixed and **must stay fixed**:
   also pairs a letter-level typo by elimination when it is the only card
   left unmatched in an edition of the same size (SPECIFICATIONS.md §8.5),
   so check whether that already covers the product before adding a
-  hardcoded fix; it does not cover the OCR or backfill paths, or a product
+  hardcoded fix; it does not cover the lookup or backfill paths, or a product
   with two such typos.
 
 When you add a new special case, add a matching table-driven test entry in
@@ -231,7 +207,7 @@ fresh client per call would not pace anything. A per-call
 
 The limiter also has **no burst slack** (`newScryfallLimiter`).
 `ratelimit.New` defaults to a slack of 10, which banks the time spent on
-OCR and Wizards page fetches and then lets up to 10 searches through back
+Wizards page fetches and then lets up to 10 searches through back
 to back; `TestScryfallLimiterNoBurst` fails if that comes back. The budget
 is per IP, so crawls running at once from one machine share it (§6).
 
@@ -246,8 +222,8 @@ product only if the card it was resolving gets no number some other way
 (SPECIFICATIONS.md §5.7). A new `search` caller should return its error,
 or keep a `bad_request` in `rejected`, rather than log and carry on.
 
-Everything outside the Scryfall API — Wizards product pages and gallery
-images, the Scalefast catalog, the scryfall.com set page — is fetched with
+Everything outside the Scryfall API — Wizards product pages, the Scalefast
+catalog, the scryfall.com set page — is fetched with
 `httpGet`, on one shared client with a 60s per-attempt timeout, an
 identifying User-Agent, and an error for any status outside 2xx. None of
 those fetches is rate limited by this tool. A new fetch must go through
@@ -260,7 +236,7 @@ full before each retry, turning one bad page into a four-hour stall.
 
 Every selector the scraper uses is a named, commented constant: the
 Wizards product page's in scrape.go (`productTitleSelector`,
-`cardListSelector`, `galleryTitleSelector`, `galleryImageSelector`) and the scryfall.com set page's in scryfall.go
+`cardListSelector`) and the scryfall.com set page's in scryfall.go
 (`editionHeaderSelector`). A redesign of either site breaks these first.
 It shows up as `FAILED ... no product title found` or `no cards found`
 across many products in the daily run's PR body or job summary, or as the
@@ -383,10 +359,8 @@ already-done work), and update `todo/README.md`'s index accordingly.
   any change to behavior it describes: grep it for every function you
   touched. People and agents read it instead of the code, so a stale
   section misleads them exactly where they look first.
-- **Never widen the OCR digit-length filter** (§4.2) — this has been asked
-  for before and explicitly rejected; treat it as settled unless the
-  underlying domain assumption (SLD numbers are 3+ digits) is challenged
-  directly by the person requesting the change.
+- **Never number a card from a printing a decklist already uses** (§4.2):
+  it is what keeps a new drop from inheriting an older drop's numbers.
 - Commit messages and PR bodies in this repo explain **why**, briefly, not
   just what — most existing commits are one paragraph: what broke (ideally
   with the concrete input that broke it), why, what changed. Match that

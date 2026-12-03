@@ -6,9 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"image"
-	"image/draw"
-	"image/png"
 	"log"
 	"maps"
 	"net/http"
@@ -183,9 +180,9 @@ func TestSortCardsByNumber(t *testing.T) {
 
 	// Numbered cards sort numerically (689 before 1005, not lexically),
 	// and unnumbered cards - all "equal" under this ordering - keep their
-	// original relative order: the OCR pass right after this call in
-	// scrapeProduct assumes cards[i] still lines up with the i-th gallery
-	// image, which only holds for a stable sort
+	// original relative order: backfillNumbers after this call in
+	// scrapeProduct assumes they still run in page order, which only holds
+	// for a stable sort
 	want := []string{"Alpha", "Beta", "Epsilon", "Gamma", "Delta"}
 	for i, name := range want {
 		if cards[i].Name != name {
@@ -384,15 +381,6 @@ func TestMatchCardNumbersByElimination(t *testing.T) {
 	}
 }
 
-func TestExtractNumber(t *testing.T) {
-	if num := extractNumber([]string{"0123", "™"}, 3); num != "0123" {
-		t.Errorf("expected 0123, got %q", num)
-	}
-	if num := extractNumber([]string{"™", "456"}, 2); num != "" {
-		t.Errorf("expected termination on ™, got %q", num)
-	}
-}
-
 func TestIsSkipped(t *testing.T) {
 	tests := []struct {
 		title string
@@ -489,36 +477,6 @@ func TestRetryClientCapsRetryAfter(t *testing.T) {
 
 // An image with no digits must not come back as an empty number, which
 // would be sent to Scryfall as "<name> cn:"
-func TestGetNumberFromLinkBlankImage(t *testing.T) {
-	img := image.NewGray(image.Rect(0, 0, 300, 100))
-	draw.Draw(img, img.Bounds(), image.White, image.Point{}, draw.Src)
-	var data bytes.Buffer
-	if err := png.Encode(&data, img); err != nil {
-		t.Fatal(err)
-	}
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "image/png")
-		if _, err := w.Write(data.Bytes()); err != nil {
-			t.Error(err)
-		}
-	}))
-	defer server.Close()
-
-	client, err := newOCRClient()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer client.Close()
-
-	// One client reads every image of a product
-	for range 2 {
-		num, err := getNumberFromLink(context.Background(), client, server.URL)
-		if err == nil {
-			t.Errorf("expected an error for an image with no number, got %q", num)
-		}
-	}
-}
-
 func TestFormatCards(t *testing.T) {
 	cardSet := &CardSet{
 		Title: "Lofi Girl: Beats to Cast To",
@@ -932,53 +890,6 @@ func TestParseCardList(t *testing.T) {
 	}
 }
 
-func TestGalleryImageSelector(t *testing.T) {
-	// The product slider's videos come first, the card images after them
-	doc := testDocument(t, `
-		<div class="boxshot slider-for"><div class="video-item slide"><figure><a href="https://www.youtube.com/embed/SJQY1lwYxco"></a></figure></div></div>
-		<div class="slider-nav"><div class="video-item slide"><figure><a href="https://www.youtube.com/embed/SJQY1lwYxco"></a></figure></div></div>
-		<h2 class="pdp_title">Card Image Gallery (2)</h2>
-		<div class="slides cards_carousel content-visibility-auto">
-			<figure><a href="https://cdn-prod.scalefast.com/public/assets/user/10751401/sample/b59bc00a.png"></a></figure>
-			<figure><a href="https://cdn-prod.scalefast.com/public/assets/user/10751401/sample/2dd4a12a.png"></a></figure>
-		</div>`)
-	var links []string
-	doc.Find(galleryImageSelector).Each(func(_ int, s *goquery.Selection) {
-		href, _ := s.Attr("href")
-		links = append(links, href)
-	})
-	want := []string{
-		"https://cdn-prod.scalefast.com/public/assets/user/10751401/sample/b59bc00a.png",
-		"https://cdn-prod.scalefast.com/public/assets/user/10751401/sample/2dd4a12a.png",
-	}
-	if !slices.Equal(links, want) {
-		t.Errorf("gallery links = %q, want %q", links, want)
-	}
-}
-
-func TestGalleryFoldMode(t *testing.T) {
-	tests := []struct {
-		title     string
-		cardCount int
-		fold      bool
-	}{
-		// Front and back of every card
-		{"Gallery (10)", 5, true},
-		{"Gallery (10)", 10, false},
-		{"Gallery", 5, false},
-		// One image per card plus product shots, never a fold
-		{"Gallery (11)", 5, false},
-		{"Gallery (3)", 1, false},
-	}
-
-	for _, tt := range tests {
-		doc := testDocument(t, `<h2 class="pdp_title">`+tt.title+`</h2>`)
-		if fold := galleryFoldMode(doc, tt.cardCount); fold != tt.fold {
-			t.Errorf("galleryFoldMode(%q, %d) = %v, want %v", tt.title, tt.cardCount, fold, tt.fold)
-		}
-	}
-}
-
 // Canned Scryfall results by query, or an error for the queries in errs
 type fakeSearch struct {
 	results map[string][]CardData
@@ -1135,6 +1046,85 @@ func TestMatchEdition(t *testing.T) {
 	}
 }
 
+func TestLookupNumbers(t *testing.T) {
+	cards := []CardData{
+		{Name: "Sisay, Weatherlight Captain", Number: "2778"},
+		{Name: "dosan the falling leaf"},
+		{Name: "Sol Ring"},
+		{Name: "Silence"},
+		{Name: "Fog"},
+		{Name: "Crusader of Odric"},
+		{Name: "Xenk, Paladin Unbroken"},
+	}
+	badRequest := &scryfall.Error{Status: http.StatusBadRequest, Code: "bad_request"}
+	search := fakeSearch{
+		results: map[string][]CardData{
+			// The page gives the printing's flavor name, which Scryfall's
+			// exact-name search matches too: its card name is adopted
+			`!"Xenk, Paladin Unbroken" set:sld`: {{Name: "Rashel, Fist of Torm", Number: "1237"}},
+			// One printing, under Scryfall's spelling, which is adopted
+			`!"dosan the falling leaf" set:sld`: {{Name: "Dosan the Falling Leaf", Number: "2779"}},
+			// Printed in two drops: either could be this one
+			`!"Sol Ring" set:sld`: {{Name: "Sol Ring", Number: "1512"}, {Name: "Sol Ring", Number: "2822"}},
+			// The only printing Scryfall knows is in a decklist already, so
+			// this drop's own printing is not listed yet
+			`!"Silence" set:sld`: {{Name: "Silence", Number: "0338"}},
+		},
+		errs: map[string]error{`!"Crusader of Odric" set:sld`: badRequest},
+	}
+	rejected := make([]error, len(cards))
+
+	err := lookupNumbers(context.Background(), search.search, cards, rejected, map[string]bool{"338": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []CardData{
+		{Name: "Sisay, Weatherlight Captain", Number: "2778"},
+		{Name: "Dosan the Falling Leaf", Number: "2779"},
+		{Name: "Sol Ring"},
+		{Name: "Silence"},
+		{Name: "Fog"},
+		{Name: "Crusader of Odric"},
+		{Name: "Rashel, Fist of Torm", Number: "1237"},
+	}
+	if !slices.Equal(cards, want) {
+		t.Errorf("lookupNumbers() = %+v, want %+v", cards, want)
+	}
+	if rejected[5] != badRequest || slices.ContainsFunc(rejected[:5], func(err error) bool { return err != nil }) || rejected[6] != nil {
+		t.Errorf("rejected = %v, want only Crusader of Odric's malformed query", rejected)
+	}
+	// A numbered card is never looked up
+	if slices.Contains(search.queries, `!"Sisay, Weatherlight Captain" set:sld`) {
+		t.Errorf("looked up a card that already had a number: %q", search.queries)
+	}
+
+	// Any other Scryfall error fails the product
+	serverErr := errors.New("scryfall search: 500")
+	search = fakeSearch{errs: map[string]error{`!"Fog" set:sld`: serverErr}}
+	if err := lookupNumbers(context.Background(), search.search, []CardData{{Name: "Fog"}}, make([]error, 1), nil); !errors.Is(err, serverErr) {
+		t.Errorf("expected the Scryfall error, got %v", err)
+	}
+}
+
+func TestDecklistNumbers(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{
+		"Pick 'em & Stick 'em.txt": "// NAME: Pick 'em & Stick 'em\n1 [SLD:0338] Sticker sheet\n1 [SLD:2373] Mental Misstep [foil]\n",
+		"An Exhibition.txt":        "1 [SLD:1782a] Monster Manual\n1 [SLD] Treasure [token]\n",
+		"notes.md":                 "1 [SLD:9999] Not a decklist\n",
+	}
+	for name, text := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := decklistNumbers(dir)
+	want := map[string]bool{"338": true, "2373": true, "1782a": true}
+	if err != nil || !maps.Equal(got, want) {
+		t.Errorf("decklistNumbers() = %v, %v, want %v", got, err, want)
+	}
+}
+
 func TestBackfillNumbers(t *testing.T) {
 	cards := []CardData{
 		{Name: "Sisay, Weatherlight Captain", Number: "2778"},
@@ -1213,8 +1203,14 @@ func TestScrapeProduct(t *testing.T) {
 	}))
 	defer server.Close()
 
-	// No editions and no gallery: nothing reaches Scryfall
-	cardSet, err := scrapeProduct(context.Background(), nil, nil, testNames, server.URL+"/us/product/1254382", false)
+	// No edition matches, so each card is looked up by name: Felidar
+	// Guardian has one Secret Lair printing, Sol Ring several, and the
+	// backfill guess for Sol Ring next to it finds nothing
+	search := fakeSearch{results: map[string][]CardData{
+		`!"Felidar Guardian" set:sld`: {{Name: "Felidar Guardian", Number: "2821"}},
+		`!"Sol Ring" set:sld`:         {{Name: "Sol Ring", Number: "1512"}, {Name: "Sol Ring", Number: "2822"}},
+	}}
+	cardSet, err := scrapeProduct(context.Background(), search.search, nil, testNames, nil, server.URL+"/us/product/1254382")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1222,7 +1218,7 @@ func TestScrapeProduct(t *testing.T) {
 		Title:    "Lofi Girl: Beats to Cast To",
 		Filename: "Lofi Girl- Beats to Cast To",
 		Cards: []CardData{
-			{Name: "Felidar Guardian", Count: 1},
+			{Name: "Felidar Guardian", Number: "2821", Count: 1},
 			{Name: "Sol Ring", Count: 2, Foil: true},
 		},
 	}
@@ -1230,12 +1226,12 @@ func TestScrapeProduct(t *testing.T) {
 		t.Errorf("scrapeProduct() = %+v, want %+v", *cardSet, want)
 	}
 
-	if _, err := scrapeProduct(context.Background(), nil, nil, testNames, server.URL+"/us/product/1254424", false); err == nil || err.Error() != "no cards found" {
+	if _, err := scrapeProduct(context.Background(), nil, nil, testNames, nil, server.URL+"/us/product/1254424"); err == nil || err.Error() != "no cards found" {
 		t.Errorf("expected no cards found, got %v", err)
 	}
 
 	// A page without the title the scraper expects has changed its markup
-	if _, err := scrapeProduct(context.Background(), nil, nil, testNames, server.URL+"/redesigned", false); err == nil || err.Error() != "no product title found" {
+	if _, err := scrapeProduct(context.Background(), nil, nil, testNames, nil, server.URL+"/redesigned"); err == nil || err.Error() != "no product title found" {
 		t.Errorf("expected no product title found, got %v", err)
 	}
 }

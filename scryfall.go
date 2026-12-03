@@ -48,7 +48,7 @@ func getScryfallClient() (*scryfall.Client, error) {
 	return scryfallClient, scryfallClientErr
 }
 
-// Without slack, so that idle time (OCR, Wizards page fetches) never banks
+// Without slack, so that idle time (Wizards page fetches) never banks
 // a burst of back-to-back requests
 func newScryfallLimiter(opts ...ratelimit.Option) ratelimit.Limiter {
 	return ratelimit.New(scryfallReqPerSecond, append(opts, ratelimit.WithoutSlack)...)
