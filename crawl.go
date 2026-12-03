@@ -116,11 +116,26 @@ var sourceProductRegexp = regexp.MustCompile(`(?m)^// SOURCE: https://secretlair
 // The IDs of the products whose decklists are in dir, read off their SOURCE
 // lines: upstream renames decklists, so a file name does not identify one
 func knownProducts(dir string) (map[string]bool, error) {
+	return decklistMatches(dir, sourceProductRegexp)
+}
+
+// A card line's collector number, without leading zeros, eg "338" for
+// "1 [SLD:0338] Sticker sheet"
+var decklistNumberRegexp = regexp.MustCompile(`\[SLD:0*([0-9]+[a-z]*)\]`)
+
+// The collector numbers the decklists in dir already give their cards,
+// which lookupNumbers never hands to another product
+func decklistNumbers(dir string) (map[string]bool, error) {
+	return decklistMatches(dir, decklistNumberRegexp)
+}
+
+// The first submatch of every match of re across the decklists in dir
+func decklistMatches(dir string, re *regexp.Regexp) (map[string]bool, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil, err
 	}
-	known := map[string]bool{}
+	found := map[string]bool{}
 	for _, entry := range entries {
 		if entry.IsDir() || filepath.Ext(entry.Name()) != ".txt" {
 			continue
@@ -129,11 +144,11 @@ func knownProducts(dir string) (map[string]bool, error) {
 		if err != nil {
 			return nil, err
 		}
-		for _, match := range sourceProductRegexp.FindAllSubmatch(data, -1) {
-			known[string(match[1])] = true
+		for _, match := range re.FindAllSubmatch(data, -1) {
+			found[string(match[1])] = true
 		}
 	}
-	return known, nil
+	return found, nil
 }
 
 // One page of the catalog, from offset on, which tests replace

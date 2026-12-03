@@ -29,14 +29,13 @@ under `data/sld/sld/`.
 ## 2. Command-line interface
 
 ```
-sldownloader [-page N] [-ocr] [URL ...]
+sldownloader [-page N] [URL ...]
 sldownloader -version
 ```
 
 | Flag/arg | Type | Default | Meaning |
 |---|---|---|---|
 | `-page` | int | `-1` | Starting page for catalog-crawl mode. `0` starts from the very beginning of the catalog. A negative value (the default) means "not set." |
-| `-ocr` | bool | `false` | Force an OCR pass even when the Scryfall edition match succeeds. OCR still only fills in cards that don't already have a number from the edition match (see §5.3) — it never overrides an already-matched number. |
 | `-version` | bool | `false` | Print `sldownloader <version>` and exit `0` without fetching anything. The version is the module version Go stamps into the build, which names the commit (eg `v0.0.0-20261001113826-4d78459cd2c3+dirty`); a build whose version does not carry the commit, like a `(devel)` build, gets the commit appended. Every other run logs the same line to stderr first, so a CI log shows which commit ran. |
 | positional args | `[]string` | none | One or more explicit `secretlair.wizards.com` product page URLs. When present, these are processed **instead of** catalog-crawl mode, regardless of `-page`. |
 
@@ -60,9 +59,9 @@ sldownloader -version
 | Source | Protocol | Used for | Client |
 |---|---|---|---|
 | Scalefast Store Search API | JSON, paginated, no auth (`scalefastURL` in crawl.go) | Enumerating Secret Lair catalog products in catalog-crawl mode | `httpGet` (§3 below) |
-| `secretlair.wizards.com/.../product/<id>` | HTML | The actual card list, title, and image gallery for one product, and the gallery images OCR reads | `httpGet` |
+| `secretlair.wizards.com/.../product/<id>` | HTML | The actual card list and title for one product | `httpGet` |
 | `scryfall.com/sets/sld` | HTML (scraped, **not** the JSON API) | The list of `(edition title, prebuilt search URI)` pairs used for the primary name-matching pass | `httpGet`, once per process run |
-| `api.scryfall.com` | REST/JSON, via [go-scryfall](https://github.com/BlueMonday/go-scryfall) | Card search/validation: resolving an edition's card list, and validating OCR/backfill guesses; once per run, the full card-name catalog that protects real names from `cleanLine`'s cuts (§9.5) | Single shared, lazily-constructed client rate-limited to 2 req/s with no burst (`getScryfallClient`) — see §9.2 |
+| `api.scryfall.com` | REST/JSON, via [go-scryfall](https://github.com/BlueMonday/go-scryfall) | Card search/validation: resolving an edition's card list, looking up a card's only Secret Lair printing, and validating backfill guesses; once per run, the full card-name catalog that protects real names from `cleanLine`'s cuts (§9.5) | Single shared, lazily-constructed client rate-limited to 2 req/s with no burst (`getScryfallClient`) — see §9.2 |
 
 None of these integrations use authentication. None but the Scryfall REST
 API client has explicit rate limiting applied by this tool.
@@ -72,7 +71,7 @@ shared `retryablehttp` client (`httpClient`, built by `newRetryClient`)
 for the whole run:
 - it sends the Chrome browser User-Agent (`userAgent`):
   `Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36`.
-  This is uniform across product pages, images, the catalog and scryfall.com
+  This is uniform across product pages, the catalog and scryfall.com
   pages to avoid host-specific overrides. The separate Scryfall API client
   retains its application User-Agent (§9.2);
 - each attempt times out after 60s (`requestTimeout`), and
@@ -260,6 +259,11 @@ propose it upstream as new. A decklist whose SOURCE is not a Wizards product
 page (an mtg.wiki or Reddit link) protects no product, so its product is
 still scraped, and kept out of the PR only if its file name is unchanged.
 
+The same files give `decklistNumbers`: every collector number their card
+lines carry (`[SLD:<number>]`, leading zeros dropped, `a` suffix kept).
+Unlike `knownProducts` it is read in both modes, once at the start of the
+run, and only the lookup by unique printing uses it (§5.5).
+
 ---
 
 ## 5. Product-page scraping and matching (`scrapeProduct`)
@@ -267,8 +271,8 @@ still scraped, and kept out of the PR only if its file name is unchanged.
 Applies identically whether reached via catalog-crawl mode or explicit-URL
 mode. `scrapeProduct` runs each step below through its own function:
 `fetchProductPage` (§5.1), `parseCardList` (§5.2), `matchEdition` (§5.3),
-`sortCardsByNumber` (§5.4), `ocrNumbers` (§5.5, with `galleryFoldMode`) and
-`backfillNumbers` (§5.6). `matchEdition`, `ocrNumbers` and
+`sortCardsByNumber` (§5.4), `lookupNumbers` (§5.5) and
+`backfillNumbers` (§5.6). `matchEdition`, `lookupNumbers` and
 `backfillNumbers` take the Scryfall search as a parameter (`searchFunc`),
 and so does `scrapeProduct` itself: a run passes `search` (§9.3), and
 tests pass canned results.
@@ -354,78 +358,74 @@ letter away from "<matchTitle>"` for each header tried. Because it only runs whe
 matched, it never changes the edition a product matched before.
 
 If that also produces nothing, `match.matched` stays `false` and
-`scrapeProduct` runs the OCR pass (§5.5) for this product, regardless of
-the `-ocr` flag's value.
+`scrapeProduct` looks each card up on its own (§5.5).
 
 ### 5.4 Sort
 
-Immediately after the matching phase (**before** OCR and backfill run),
+Immediately after the matching phase (**before** the lookup and backfill run),
 `cards` is sorted by `sortCardsByNumber`, using `sort.SliceStable` on:
 1. `collectorNumberValue(number)` ascending (parses the leading run of
    ASCII digits in the number string as an integer; a card with no number
    yet, or a non-numeric-leading number, sorts as `0` — i.e. first);
 2. tiebreak: lexical string comparison of the raw number field.
 
-The sort is deliberately **stable**, not merely `sort.Slice`: in the common
-case where OCR is about to run (§5.3 found no match), every card's `Number`
-is still `""` at this point, so every pairwise comparison in the sort is
-"equal" under this ordering. The OCR loop immediately after (§5.5) assumes
-`cards[i]` lines up positionally with the `i`-th image in the product's
-gallery (in original page/DOM order); stability is what guarantees that a
-run of "equal" (all-unnumbered) cards keeps that original scrape order
-through the sort, rather than an unstable sort being free to reorder them
-and silently desync the OCR loop's image-to-card mapping.
+The sort is deliberately **stable**, not merely `sort.Slice`: when §5.3
+found no match, every card's `Number` is still `""` at this point, so every
+pairwise comparison in the sort is "equal" under this ordering. The
+backfill (§5.6) assumes the cards run in page order, which is the order of
+their collector numbers; stability is what guarantees that a run of
+"equal" (all-unnumbered) cards keeps that original scrape order through
+the sort, rather than an unstable sort being free to reorder them.
 
-### 5.5 OCR fallback
+### 5.5 Lookup by unique printing (`lookupNumbers`)
 
-Runs when `doOCR` is true (either the `-ocr` flag, or forced because no
-edition match was found, §5.3).
+Runs only when no edition matched (§5.3). For each card still without a
+`Number`, in card order:
 
-1. **Fold-mode detection** (`galleryFoldMode`): read
-   `h2[class="pdp_title"]`'s text (`galleryTitleSelector`). If it contains
-   `" ("`, parse the last whitespace-separated token, strip a leading `(` and trailing `)`, parse
-   it as an integer (`expectedNumber`). If `expectedNumber == 2 * len(cards)`
-   exactly, set `foldMode = true` — this handles product galleries that
-   show two images per card (front and back) rather than one, so the
-   physical image index needs to be halved to reach the corresponding
-   logical card index. A gallery counting `2 * len(cards) + 1` is not a
-   fold: an image beyond one per card is a product shot. Of 283 recent
-   galleries, 30 have more images than cards without folding, while each
-   of the 4 that fold counts exactly twice its cards.
-2. Iterate every `.cards_carousel figure a` element
-   (`galleryImageSelector`): the card image gallery's links, one per
-   image, in card order. Every `figure a` on the page would also match
-   the product slider above it, which repeats its YouTube video links
-   three times (desktop, thumbnails, mobile) ahead of the card images; on
-   26 of 283 recent product pages that put up to 21 video links first, and
-   a page with no card gallery offers only videos. For each (index
-   `i`, stops entirely — not just skips — if `i >= len(cards)` after
-   fold-mode halving, logging `"Found more images than loaded cards..."`):
-   - If `cards[i]` already has a `Number`, skip (return `true`, continue).
-   - If the image has no `href`, skip.
-   - Resolve a relative `href` (starting with `/`) against
-     `https://secretlair.wizards.com`.
-   - Download the image and run Tesseract OCR on it via
-     `getNumberFromLink` → `extractNumber` (§10) to get a candidate number
-     string. On any error (download, gosseract failure, or no number in
-     the OCR text), log and skip this image without a Scryfall search,
-     leaving the card unnumbered for now.
-   - **Validate** the candidate: issue a live Scryfall search for
-     `"<card name> cn:<candidate>"`. If it returns zero results, log
-     `validation failed: no <name> numbered "<candidate>"` and **do not**
-     assign the number — this card stays unnumbered and is eligible for
-     the backfill pass (§5.6). If Scryfall rejects the query as
-     malformed (`bad_request`), log `"validation failed: <error>"`, keep
-     the error against this card (§5.7) and move on the same way. Any
-     other error (§9.3) stops the loop and `scrapeProduct` returns it: the
-     product fails rather than being written with the card unnumbered.
-   - If valid: adopt the canonical Scryfall spelling of the name
-     (`canonicalName`, §8.5) and assign the number.
+1. A name containing a double quote is skipped: it would end Scryfall's
+   exact-name syntax early.
+2. Search Scryfall (§9.3) for `!"<name>" set:sld`: every printing of that
+   exact card name in the Secret Lair set, minus the bonus cards and `★`
+   duplicates `search` always drops.
+3. If the search returns **exactly one** printing, and that printing's
+   collector number, leading zeros ignored, is **not** in `taken`, adopt
+   Scryfall's name for the card, logging `Adopting Scryfall name ...` when
+   it differs, and the printing's number (with its `a` suffix for a
+   double-faced card, §9.3). The exact-name search also matches a
+   printing's flavor name, which is what some product pages list (eg
+   "Xenk, Paladin Unbroken" for Rashel, Fist of Torm in D&D: Honor Among
+   Thieves), so the name adopted can differ by more than spelling.
+4. Otherwise the card stays unnumbered for the backfill (§5.6): with no
+   printing, log nothing; with several, log `<name> has <n> Secret Lair
+   printings, leaving it unnumbered`, since the page does not say which
+   one this drop's is; with one whose number is taken, log `<name>: its
+   only Secret Lair printing, <number>, is already in a decklist`.
+5. If Scryfall rejects the query as malformed (`bad_request`), log
+   `lookup failed: <error>`, keep the error against this card (§5.7) and
+   move on. Any other error (§9.3) stops the loop and `scrapeProduct`
+   returns it: the product fails rather than being written with the card
+   unnumbered.
+
+`taken` is every collector number the decklists in the working directory
+already give a card (`decklistNumbers`, §4.3), read once when the run
+starts, in both modes. It exists for a new drop Scryfall has not listed
+yet: a card it reprints then has only its *older* Secret Lair printing on
+Scryfall, which looks unique, and the old drop's decklist already holds
+that number. A drop's foil and nonfoil twins written in the same run both
+get their (shared) numbers, since `taken` does not change during the run.
+In a directory with no decklists, as for a one-off explicit-URL run,
+`taken` is empty and the check never applies. It cannot tell a drop's own
+decklist from another's: an explicit-URL re-scrape of such a product from
+a directory holding its decklist, or its twin's (which shares its
+numbers), finds every number taken and prints the product unnumbered.
+Crawl mode never meets this, since `knownProducts` skips a product whose
+decklist is there (§4.3).
 
 ### 5.6 Backfill
 
 Runs **unconditionally** at the end of `scrapeProduct` (regardless of
-whether OCR ran), if any card is still missing a `Number` after §5.3–§5.5:
+whether the lookup ran), if any card is still missing a `Number` after
+§5.3–§5.5:
 
 1. Among cards that **do** have a number, find the one whose number
    **string is longest** (by character count, not by numeric value — see
@@ -441,7 +441,7 @@ whether OCR ran), if any card is still missing a `Number` after §5.3–§5.5:
    `num = cn + (j - pos)` — i.e., assume collector numbers are laid out as
    a simple contiguous integer sequence matching the (sorted) card order,
    anchored at the known card. Validate the guess with a live Scryfall
-   search (`"<name> cn:<guess>"`) exactly as in §5.5; on success, adopt the
+   search (`"<name> cn:<guess>"`); on success, adopt the
    canonical name and the guessed number; on zero results, log and leave
    that card permanently unnumbered for this run; on `bad_request`, log
    it, keep it against this card (§5.7) and leave the card unnumbered; on
@@ -449,9 +449,8 @@ whether OCR ran), if any card is still missing a `Number` after §5.3–§5.5:
    fails.
 
 **Note on "longest, not largest"**: the anchor-selection heuristic compares
-string *length*, not the parsed numeric value. Given the domain constraint
-that SLD collector numbers are always 3+ digits (§10.3), this rarely
-diverges from "numerically largest" in practice, but the two are not the
+string *length*, not the parsed numeric value. Since Secret Lair collector
+numbers have at least 3 digits, this rarely diverges from "numerically largest" in practice, but the two are not the
 same rule — a hypothetical shorter number that happens to be numerically
 larger than a padded/longer one would lose to the longer string here.
 
@@ -465,7 +464,7 @@ in `rejected`:
 - a rejected edition search (§5.3), when no header matched at all,
   counts against **every** card, since that search would have numbered
   them all; once any header matches, it is dropped;
-- a rejected OCR validation (§5.5) or backfill validation (§5.6) counts
+- a rejected lookup (§5.5) or backfill validation (§5.6) counts
   against that card, replacing any edition-search error kept for it.
 
 After the backfill, `rejectedQueryErr(cards, rejected)` returns the error
@@ -742,17 +741,15 @@ matches the Scryfall edition's card count (§5.3 step 4):
   entry from each side, so a single leftover on one side has no candidate
   but the single leftover on the other. With two or more left over on each
   side nothing is paired, since any pairing would be a guess, and those
-  cards fall through to OCR (only with `-ocr`, since an edition matched)
-  and backfill (§5.5–§5.6).
+  cards fall through to the backfill (§5.6).
 
 Running exact matches first (rather than only the normalized pass) exists
 specifically so that two similarly-named cards in the same product can't
 steal each other's slot via the looser comparison.
 
 `canonicalName(results, name)` performs the equivalent single-name lookup
-used by the OCR (§5.5) and backfill (§5.6) validation paths: given a
-Scryfall search result set (typically one card, from a `name cn:number`
-query) and a scraped name, if the result's name differs from the scraped
+used by the backfill (§5.6): given a Scryfall search result set (one
+card, from a `name cn:number` query) and a scraped name, if the result's name differs from the scraped
 one but is equal under `normalizeCardName`, adopt the result's spelling.
 
 #### 8.5.1 `normalizeCardName(name string) string`
@@ -807,8 +804,8 @@ Secret Lair editions in some site-defined order — not alphabetical, not
 guaranteed stable across Scryfall site changes).
 
 A page that yields no editions at all is an error, so the run exits `1`
-(§7) instead of sending every product to OCR: it means the page's markup
-changed.
+(§7) instead of numbering every product card by card: it means the page's
+markup changed.
 
 ### 9.2 `getScryfallClient()` and rate limiting
 
@@ -823,7 +820,7 @@ A single `*scryfall.Client` is constructed exactly once per process
   run, under the 10 requests/second Scryfall allows elsewhere.
 
 `WithoutSlack` matters as much as the rate. `ratelimit.New` defaults to a
-slack of 10: time spent not searching (OCR, Wizards page fetches) is
+slack of 10: time spent not searching (Wizards page fetches) is
 banked, and up to 10 requests then go out back to back. Scryfall answers a
 burst like that with `rate_limited` and locks the client out for 30–60
 seconds (its docs say 30, the error text says 60).
@@ -835,8 +832,8 @@ run time.
 on the `*scryfall.Client` struct; a limiter only paces requests made
 through the *same* client instance. Constructing a new client per call
 would defeat the limiter entirely — each fresh limiter starts unthrottled, so a tight loop of searches (the
-OCR-validation and backfill-validation loops, §5.5/§5.6, each issue one
-search per card) can burst well past 2 req/s and trigger Scryfall's
+lookup and backfill-validation loops, §5.5/§5.6, each issue one search
+per card) can burst well past 2 req/s and trigger Scryfall's
 `rate_limited` error, which per Scryfall's own error text risks an IP-level
 network block if ignored. How `search` handles one is in §9.3.
 
@@ -937,66 +934,14 @@ not in the catalog, so they get no protection.
 
 ---
 
-## 10. OCR (`getNumberFromLink`, `extractNumber`)
-
-### 10.1 `getNumberFromLink(ctx, client, link) (string, error)`
-
-`ocrNumbers` (§5.5) builds one Tesseract client per product with
-`newOCRClient` and passes it to every image: Tesseract loads its engine
-and language data on the first image only. The client's whitelist,
-`"0123456789 ™ ©"`, constrains recognition to digits, space, and the two
-terminator glyphs described below. A client is not safe for concurrent
-use. For each image:
-
-1. Download the image bytes (`getImageBytes`, via `httpGet`, §3).
-2. `SetImageFromBytes(data)` — errors surfaced.
-3. `client.Text()` — run OCR, get the recognized text.
-4. Split on whitespace into `fields`, then call `extractNumber` twice in
-   sequence (§10.2): once with `minLen = 3`, and — only if that returns an
-   empty string — again with `minLen = 2`.
-5. If both passes come back empty, return the error `no collector number
-   found`, never an empty number: the caller would otherwise validate it
-   as `"<card name> cn:"`, a search Scryfall always answers `not_found`.
-
-### 10.2 `extractNumber(fields []string, minLen int) string`
-
-Scans `fields` in order. For each field:
-- If it is exactly `"™"` or `"©"`, **return `""` immediately** — these are
-  treated as hard terminators, on the assumption that OCR noise past the
-  card's copyright/trademark line is not the collector number. This means
-  a genuine number appearing *after* a stray `™`/`©` misread earlier in
-  the OCR'd text is unreachable and the whole scan yields nothing, on
-  **both** the `minLen=3` and `minLen=2` passes independently (each call
-  re-scans `fields` from the start).
-- Otherwise, if `len(field) > minLen` and the field parses cleanly as an
-  integer (`strconv.Atoi`), return it — the **first** qualifying field
-  wins.
-- If nothing qualifies, return `""`.
-
-### 10.3 The 3-digit floor is a deliberate domain constraint
-
-The two-pass call in `getNumberFromLink` (`minLen=3` first, i.e. requiring
-**4+** characters to match on the first pass; falling back to `minLen=2`,
-i.e. **3+** characters, only if the first pass finds nothing anywhere in
-the field list) means the OCR path will never return a 1- or 2-digit
-collector number. **This is intentional and must not be "fixed" to accept
-shorter numbers**: collector numbers in the `SLD` set are always 3 or more
-digits. This has been raised in review and explicitly rejected by the
-maintainer for exactly this reason — see AGENTS.md §4.2. Widening this
-floor would not be a bug fix; it would break a correct assumption about
-this specific set's numbering.
-
----
-
-## 11. Dependencies
+## 10. Dependencies
 
 | Module | Purpose |
 |---|---|
 | `github.com/BlueMonday/go-scryfall` | Scryfall REST API client (card search) |
 | `github.com/PuerkitoBio/goquery` | HTML parsing/querying (jQuery-style selectors) for both Wizards and Scryfall HTML scraping |
-| `github.com/hashicorp/go-retryablehttp` | HTTP client with built-in retry/backoff behind `httpGet`: the Wizards product pages and gallery images, the Scalefast catalog API, and the scryfall.com set page |
+| `github.com/hashicorp/go-retryablehttp` | HTTP client with built-in retry/backoff behind `httpGet`: the Wizards product pages, the Scalefast catalog API, and the scryfall.com set page |
 | `github.com/lithammer/fuzzysearch` | Subsequence fuzzy string matching, used to match a cleaned product title against Scryfall edition titles |
-| `github.com/otiai10/gosseract/v2` | cgo bindings to Tesseract OCR |
 | `go.uber.org/ratelimit` | Leaky-bucket rate limiter, used to cap the shared Scryfall client at 2 req/s with no burst slack |
 | `golang.org/x/text` | Unicode normalization, used to strip accents from titles before edition matching (`foldTitle`) |
 
@@ -1016,12 +961,14 @@ needs a newer Go raises the `go` line.
 
 ---
 
-## 12. Known limitations
+## 11. Known limitations
 
-- OCR never returns a 1- or 2-digit collector number (§10.3), by design:
-  SLD numbers are always 3+ digits.
+- A product that matches no Scryfall edition gets numbers only for cards
+  with a single, unused Secret Lair printing (§5.5), and from the backfill
+  around them; a card reprinted across drops, or a new drop Scryfall does
+  not list yet, is written unnumbered.
 - A redesign of the Wizards product pages or the scryfall.com set page
-  breaks the CSS selectors (§5.1, §5.2, §5.5, §9.1); it shows up as `no
+  breaks the CSS selectors (§5.1, §5.2, §9.1); it shows up as `no
   product title found` or `no cards found` failures across many products,
   or as the run failing with `no Secret Lair editions found`.
 

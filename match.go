@@ -17,8 +17,8 @@ import (
 
 // Sort cards by collector number, stably: every card is still unnumbered at
 // this point when no edition match was found, so every comparison is equal,
-// and the OCR pass right after this call assumes cards[i] still lines up
-// with the i-th gallery image - an unstable sort is free to reorder equal
+// and backfillNumbers assumes the cards still run in page order, which is
+// the order of their numbers - an unstable sort is free to reorder equal
 // elements and would silently break that assumption
 func sortCardsByNumber(cards []CardData) {
 	sort.SliceStable(cards, func(i, j int) bool {
@@ -234,9 +234,49 @@ func matchEdition(ctx context.Context, search searchFunc, headers []scryfallHead
 		}
 	}
 	if !match.matched {
-		log.Println(matchTitle, "was not found, will try OCR")
+		log.Println(matchTitle, "was not found, will look up each card")
 	}
 	return match, nil
+}
+
+// Number each card still missing one from its only Secret Lair printing on
+// Scryfall, adopting Scryfall's name for it: an exact-name search also
+// matches a printing's flavor name, as in "Xenk, Paladin Unbroken" for
+// Rashel, Fist of Torm. A card printed in more
+// than one drop stays unnumbered, and so does one whose only printing has a
+// number a decklist already gives a card (taken): Scryfall may not list a
+// new drop yet, and then a card's older printing is the only one it knows.
+// A malformed query is kept in rejected, as for backfillNumbers
+func lookupNumbers(ctx context.Context, search searchFunc, cards []CardData, rejected []error, taken map[string]bool) error {
+	for i := range cards {
+		// A double quote would end Scryfall's exact-name syntax early
+		if cards[i].Number != "" || strings.Contains(cards[i].Name, `"`) {
+			continue
+		}
+		res, err := search(ctx, fmt.Sprintf(`!"%s" set:sld`, cards[i].Name))
+		if isScryfallError(err, "bad_request") {
+			log.Println("lookup failed:", err)
+			rejected[i] = err
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if len(res) != 1 {
+			log.Printf("%s has %d Secret Lair printings, leaving it unnumbered", cards[i].Name, len(res))
+			continue
+		}
+		if taken[strings.TrimLeft(res[0].Number, "0")] {
+			log.Printf("%s: its only Secret Lair printing, %s, is already in a decklist", cards[i].Name, res[0].Number)
+			continue
+		}
+		if res[0].Name != cards[i].Name {
+			log.Printf("Adopting Scryfall name '%s' over '%s'", res[0].Name, cards[i].Name)
+			cards[i].Name = res[0].Name
+		}
+		cards[i].Number = res[0].Number
+	}
+	return nil
 }
 
 // A title reduced to its lowercase letters and digits, without accents, so

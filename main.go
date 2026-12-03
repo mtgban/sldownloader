@@ -16,7 +16,6 @@ import (
 
 func run() int {
 	pageOpt := flag.Int("page", -1, "Which page to start from (0 for the very beginning)")
-	doOCROpt := flag.Bool("ocr", false, "Enable OCR to derive collector numbers")
 	versionOpt := flag.Bool("version", false, "Print the version and exit")
 	flag.Parse()
 
@@ -50,8 +49,15 @@ func run() int {
 	}
 	log.Println("Loaded", len(names.names), "Scryfall card names and front faces")
 
+	// Numbers the decklists here already use, never handed to another card
+	taken, err := decklistNumbers(".")
+	if err != nil {
+		log.Println("Unable to read the existing decklists:", err)
+		return 1
+	}
+
 	scrape := func(ctx context.Context, link string) (*CardSet, error) {
-		return scrapeProduct(ctx, search, headers, names, link, *doOCROpt)
+		return scrapeProduct(ctx, search, headers, names, taken, link)
 	}
 
 	if args := flag.Args(); len(args) > 0 {

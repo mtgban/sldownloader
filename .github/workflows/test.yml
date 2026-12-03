@@ -26,12 +26,6 @@ jobs:
           go-version-file: 'go.mod'
           check-latest: true
 
-      - name: Install Tesseract OCR
-        run: |
-          sudo apt-get update
-          sudo apt-get remove --purge man-db     # skip rebuilding caches
-          sudo apt-get install -y tesseract-ocr libleptonica-dev libtesseract-dev
-
       - name: Verify formatting
         run: |
           unformatted=$(gofmt -s -l .)
