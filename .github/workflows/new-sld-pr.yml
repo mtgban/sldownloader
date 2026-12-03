@@ -26,6 +26,8 @@ jobs:
     steps:
       - name: Checkout sldownloader repo
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Read last page from repo variable
         id: state
@@ -47,13 +49,14 @@ jobs:
         run: |
           go install ./...
 
+      # Anonymously: the upstream repo is public, and a token in the clone
+      # URL would stay in .git/config, where sldownloader runs next; only
+      # the push to the fork below needs the token
       - name: Clone the upstream data repo
-        env:
-          GH_PAT: ${{ secrets.GH_SLDOWN_OPENPR_TOKEN }}
         run: |
           git config --global user.name  "sld-auto-bot"
           git config --global user.email "sld-auto-bot@mtgban.com"
-          git clone --depth 1 "https://x-access-token:${GH_PAT}@github.com/${UPSTREAM_REPO}.git" 
+          git clone --depth 1 "https://github.com/${UPSTREAM_REPO}.git"
 
       - name: Run sldownloader
         id: parse
