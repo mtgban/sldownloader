@@ -249,7 +249,8 @@ upstream checkout, and collects the product ID from each
 (§6.1); `/us/` and `/us/en/` links name the same product. A product whose
 `ProductID` is among them is not scraped or written, and counts as
 `known` in the run's report and its `Wrote N decklists, N already there`
-log line.
+log line. So does a product scraped into the same cards as a decklist of
+the same name (§6.2).
 
 The ID is used instead of the file name because upstream renames
 decklists after merging them (e.g. `怪異学校 — Strange School.txt` became
@@ -517,13 +518,18 @@ unnumbered (§6.1).
   and the error returned, so a truncated decklist is never left behind for
   the workflow to commit.
 - A file of that name already there, from upstream or written earlier in
-  the same crawl, fails the product with `errDecklistExists` ("a decklist
-  with that name is already there") and leaves the file untouched. It is
-  either the same product listed again under another ID (a relisting, or
-  an older decklist with no `SOURCE` line, which `knownProducts` cannot
-  match), or a different product whose name collides, which needs a look.
-  Either way it shows up as a `FAILED` line instead of the workflow's
-  `git checkout -f` quietly discarding the overwrite.
+  the same crawl, is left untouched. When its card lines (every line but
+  the `//` comments, which name the product page and the release date)
+  are the same as the new decklist's, `dumpCards` returns
+  `errDecklistSame`: the same drop listed again under another ID, as
+  Prints Charming is at every price point, or an older decklist with no
+  `SOURCE` line, which `knownProducts` cannot match. The crawl counts it
+  as `known` (§4.3) and logs it, with no `FAILED` line. Otherwise it fails
+  the product with `errDecklistExists` ("a decklist with that name is
+  already there"): a different product whose name collides, or one
+  upstream has edited since, which needs a look. It shows up as a
+  `FAILED` line instead of the workflow's `git checkout -f` quietly
+  discarding the overwrite.
 
 ---
 

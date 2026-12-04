@@ -58,7 +58,9 @@ type crawlReport struct {
 	products int
 	// Decklists written
 	written int
-	// Products not scraped because a decklist already names them (knownProducts)
+	// Products not scraped because a decklist already names them
+	// (knownProducts), or scraped into the same cards as a decklist of the
+	// same name, as a drop listed again under another ID is
 	known int
 	// Where the next crawl should start
 	nextPage int
@@ -212,6 +214,11 @@ pages:
 			cardSet, err := scrape(ctx, link)
 			if err == nil {
 				err = dumpCards(cardSet, link, releaseDate, cardSet.Filename)
+			}
+			if errors.Is(err, errDecklistSame) {
+				log.Printf("page %d - %s (%s): %v", page, product.title(), link, err)
+				report.known++
+				continue
 			}
 			if err != nil {
 				failure := fmt.Sprintf("%s (%s), page %d: %v", product.title(), link, page, err)

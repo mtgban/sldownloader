@@ -56,6 +56,23 @@ func formatCards(cardSet *CardSet, link, releaseDate string) string {
 // same product listed again or a different one that needs a look
 var errDecklistExists = errors.New("a decklist with that name is already there")
 
+// A decklist of the same name and the same cards is already there: the same
+// drop listed again under another product ID, with nothing to write
+var errDecklistSame = errors.New("a decklist with the same cards is already there")
+
+// A decklist's card lines, without its comment lines, which name the
+// product page and the release date and so differ between listings of a drop
+func cardLines(text string) string {
+	var lines []string
+	for line := range strings.Lines(text) {
+		line = strings.TrimSpace(line)
+		if line != "" && !strings.HasPrefix(line, "//") {
+			lines = append(lines, line)
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
 func dumpCards(cardSet *CardSet, link, releaseDate, filename string) error {
 	text := formatCards(cardSet, link, releaseDate)
 	if filename == "" {
@@ -66,6 +83,9 @@ func dumpCards(cardSet *CardSet, link, releaseDate, filename string) error {
 	filename += ".txt"
 	file, err := os.OpenFile(filename, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
 	if errors.Is(err, os.ErrExist) {
+		if existing, readErr := os.ReadFile(filename); readErr == nil && cardLines(string(existing)) == cardLines(text) {
+			return fmt.Errorf("%s: %w", filename, errDecklistSame)
+		}
 		return fmt.Errorf("%s: %w", filename, errDecklistExists)
 	}
 	if err != nil {
