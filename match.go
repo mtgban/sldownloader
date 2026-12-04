@@ -378,7 +378,8 @@ func backfillNumbers(ctx context.Context, search searchFunc, cards []CardData, r
 			continue
 		}
 		cards[j].Name = canonicalName(res, cards[j].Name)
-		cards[j].Number = num
+		// As Scryfall gives it, with the "a" a double-faced card carries
+		cards[j].Number = res[0].Number
 	}
 	return nil
 }
