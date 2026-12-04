@@ -397,6 +397,7 @@ func TestIsSkipped(t *testing.T) {
 		{"Secret Lair x Hatsune Miku: Winter Diva JP", true},
 		{"Special Guest: Junji Ito (Japanese)", true},
 		{"Secret Lair x Fan Merch Drop", true},
+		{"Secret Lair Hatchet", true},
 		// Never inside a longer word
 		{"Secret Lair x SPONGEBOB SQUAREPANTS", false},
 		{"Secret Lair x JPEG Artifacts", false},

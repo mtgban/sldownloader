@@ -37,6 +37,8 @@ var skipPhrases = []string{
 	"30th Anniversary Edition",
 	"Countdown Kit",
 	"The Zeta Set",
+	// An axe, withdrawn from sale and still in the catalog
+	"Secret Lair Hatchet",
 }
 
 // Skip any bundle and special releases

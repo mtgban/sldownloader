@@ -165,7 +165,7 @@ Festival in a Box, Transformers TCG, DRAGON’S ENDGAME,
 They're Just Like Us but, Heads I Win, Tails, Deluxe Collection,
 Heroes of the Borderlands, Welcome to the Hellfire Club,
 D&D Sapphire Anniversary, Fan Merch, 30th Anniversary Edition,
-Countdown Kit, The Zeta Set
+Countdown Kit, The Zeta Set, Secret Lair Hatchet
 ```
 
 A product is also skipped, and printed the same way, when it is Chaos
