@@ -442,7 +442,10 @@ whether the lookup ran), if any card is still missing a `Number` after
    a simple contiguous integer sequence matching the (sorted) card order,
    anchored at the known card. Validate the guess with a live Scryfall
    search (`"<name> cn:<guess>"`); on success, adopt the
-   canonical name and the guessed number; on zero results, log and leave
+   canonical name and the number of the first result, which is the guess
+   as Scryfall writes it, `a` suffix included for a double-faced card
+   (§9.3), as the edition match and the lookup give it; on zero results,
+   log and leave
    that card permanently unnumbered for this run; on `bad_request`, log
    it, keep it against this card (§5.7) and leave the card unnumbered; on
    any other error (§9.3), `scrapeProduct` returns it and the product
