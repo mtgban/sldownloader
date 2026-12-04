@@ -38,8 +38,9 @@ jobs:
       - name: Vet
         run: go vet ./...
 
+      # Two passes, so external test packages are not linted without types.
       - name: Revive
-        run: go run github.com/mgechev/revive@v1.17.1 -set_exit_status -config .revive.toml ./...
+        run: scripts/lint.sh github.com/mgechev/revive@v1.17.1
 
       - name: Staticcheck
         run: go run honnef.co/go/tools/cmd/staticcheck@2026.2.2 ./...
