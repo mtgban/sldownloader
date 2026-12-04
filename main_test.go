@@ -534,6 +534,15 @@ func TestDumpCardsFile(t *testing.T) {
 	if data, err := os.ReadFile("Lofi Girl- Beats to Cast To.txt"); err != nil || string(data) != want {
 		t.Errorf("file contents after a refused write = %q (%v), want %q", data, err, want)
 	}
+
+	// The same cards from another listing, with its own link and date, are
+	// the same drop listed again
+	if err := dumpCards(cardSet, "other link", "2026-10-01", "Lofi Girl- Beats to Cast To"); !errors.Is(err, errDecklistSame) {
+		t.Errorf("dumpCards() of the same cards = %v, want errDecklistSame", err)
+	}
+	if data, err := os.ReadFile("Lofi Girl- Beats to Cast To.txt"); err != nil || string(data) != want {
+		t.Errorf("file contents after a relisting = %q (%v), want %q", data, err, want)
+	}
 }
 
 func TestCrawlReport(t *testing.T) {
@@ -1549,6 +1558,44 @@ func TestCatalogPageURL(t *testing.T) {
 	q := u.Query()
 	if q.Get("count") != fmt.Sprint(maxItemsInResp) || q.Get("offset") != fmt.Sprint(2*maxItemsInResp) || q.Get("sort") != "release_date" {
 		t.Errorf("catalogPageURL() = %s, want count=%d, offset=%d, sort=release_date", got, maxItemsInResp, 2*maxItemsInResp)
+	}
+}
+
+func TestCrawlRelistings(t *testing.T) {
+	// Prints Charming is one drop under several listings at different
+	// prices; upstream has one decklist per finish
+	t.Chdir(t.TempDir())
+	upstream := &CardSet{Title: "Prints Charming", Cards: []CardData{{Name: "Nature's Lore", Number: "2278", Count: 1}}}
+	if err := dumpCards(upstream, productURL+"1249874", "2026-02-03", "Prints Charming"); err != nil {
+		t.Fatal(err)
+	}
+	catalog := &fakeCatalog{pages: [][]string{{
+		"1249866 Prints Charming",
+		"1249865 Prints Charming Foil Edition",
+		"1249867 Prints Charming Foil Edition",
+		"1249868 Not Prints Charming",
+	}}}
+	scrape := func(_ context.Context, link string) (*CardSet, error) {
+		cardSet := *upstream
+		switch {
+		case strings.HasSuffix(link, "/1249865"), strings.HasSuffix(link, "/1249867"):
+			cardSet = CardSet{Title: "Prints Charming Foil Edition",
+				Cards: []CardData{{Name: "Nature's Lore", Number: "2278", Foil: true, Count: 1}}}
+		case strings.HasSuffix(link, "/1249868"):
+			cardSet.Cards = []CardData{{Name: "Sol Ring", Count: 1}}
+		}
+		cardSet.Filename = cardSet.Title
+		return &cardSet, nil
+	}
+
+	report := crawl(context.Background(), catalog.products, scrape, nil, 0)
+
+	// The foil listing first written is the one the second one matches; a
+	// name taken by different cards still fails
+	want := []string{"Not Prints Charming (" + productURL + "1249868), page 0: Prints Charming.txt: " + errDecklistExists.Error()}
+	if report.written != 1 || report.known != 2 || !slices.Equal(report.failures, want) {
+		t.Errorf("crawl() = %d written, %d known, failures %q, want 1, 2, %q",
+			report.written, report.known, report.failures, want)
 	}
 }
 
