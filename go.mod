@@ -2,7 +2,7 @@ module github.com/mtgban/sldownloader
 
 go 1.26.0
 
-toolchain go1.26.11
+toolchain go1.26.12
 
 require (
 	github.com/BlueMonday/go-scryfall v0.11.0
@@ -18,5 +18,5 @@ require (
 	github.com/benbjohnson/clock v1.3.0 // indirect
 	github.com/google/go-querystring v1.1.0 // indirect
 	github.com/hashicorp/go-cleanhttp v0.5.2 // indirect
-	golang.org/x/net v0.62.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
 )
