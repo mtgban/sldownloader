@@ -8,9 +8,9 @@ require (
 	github.com/BlueMonday/go-scryfall v0.11.0
 	github.com/PuerkitoBio/goquery v1.14.0
 	github.com/hashicorp/go-retryablehttp v0.7.8
-	github.com/lithammer/fuzzysearch v1.1.8
+	github.com/lithammer/fuzzysearch v1.1.9
 	go.uber.org/ratelimit v0.3.1
-	golang.org/x/text v0.44.0
+	golang.org/x/text v0.45.0
 )
 
 require (
